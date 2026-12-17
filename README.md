@@ -12,28 +12,30 @@ Version 2 is a new design. Version 1, the FlatBuffers template, is the tag [`v1.
 
 ```
 C# (Rhino, Grasshopper)                      C++ (algorithms)
-Bundle --ToBytes--> gsp_call(name, bytes) --> Reader -> your function -> Writer
+Bundle --ToBytes--> gsp_call(name, bytes) --> validate -> your function -> validate
 Bundle <--Parse---  bytes, then gsp_free  <-- bytes
 ```
 
 - A plugin has one native library and one .NET assembly.
 - The native library exports three C functions: `gsp_call`, `gsp_free` and `gsp_abi_version`.
 - Each call sends one bundle and receives one bundle. A bundle is a set of named numeric arrays.
+- Each native function declares its inputs and its outputs. This signature is the schema of the function. The core validates each call against it before the function runs, and it validates the result after the function returns.
 - A C++ exception does not leave the native library. C# receives a status and a message.
 - The C# core is source code in the plugin assembly, and the native library has a name that the plugin selects. Two plugins in one Rhino process do not share a file name.
 
 A native function:
 
 ```cpp
-GSP_FUNCTION("example.transform_points", in, out) {
-  const auto points = in.f64("P", 3);   // n x 3. The reader rejects a different type or shape.
-  const auto matrix = in.f64("M", 4);
-  if (matrix.rows != 4) {
-    throw gsp::Error("M must have 4 rows, but it has " + std::to_string(matrix.rows));
+GSP_FUNCTION("example.transform_points", in, out,
+             gsp::input_points("P"),                    // f64, n x 3, finite values
+             gsp::input("M", gsp::f64).shape(4, 4),
+             gsp::output_points("P").rows_of("P")) {    // one output point for each input point
+  const auto P = gsp::map(in.f64("P", 3));             // Eigen views of the input. No copy.
+  const auto M = gsp::map(in.f64("M", 4));
+  if (M(3, 0) != 0.0 || M(3, 1) != 0.0 || M(3, 2) != 0.0 || M(3, 3) != 1.0) {
+    throw gsp::Error("M is not an affine transformation: its last row must be (0, 0, 0, 1)");
   }
-  const auto P = gsp::map(points);      // Eigen views of the input. No copy.
-  const auto M = gsp::map(matrix);
-  Eigen::Map<gsp::RowMatrix<double>> Q(out.alloc_f64("P", points.rows, 3), P.rows(), 3);
+  Eigen::Map<gsp::RowMatrix<double>> Q(out.alloc_f64("P", P.rows(), 3), P.rows(), 3);
   Q.noalias() = P * M.topLeftCorner<3, 3>().transpose();
   Q.rowwise() += M.topRightCorner<3, 1>().transpose();
 }
@@ -48,6 +50,19 @@ Point3d[] moved = Native.Call("example.transform_points", input).GetPoints("P");
 
 You do not write `extern "C"`, `DllImport`, marshalling code or code that releases memory.
 
+A mesh is one declaration. The core then validates the two arrays and each vertex index of each face before the function reads them:
+
+```cpp
+GSP_FUNCTION("example.vertex_normals", in, out,
+             gsp::input_mesh().triangles(),
+             gsp::output_points("N").rows_of("V")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  ...
+}
+```
+
+[`INTERFACE.md`](INTERFACE.md) lists the signatures of all functions of the plugin. The tool writes it from the native library.
+
 ## What a machine checks
 
 One command runs all checks. It is the definition of done for a change.
@@ -58,11 +73,13 @@ python3 core/tools/gsp.py check
 
 | Check | What it proves |
 |-------|----------------|
+| Signature, at each call | The input and the output of each call agree with the declaration of the function: names, types, shapes, row counts, indices, finite values. |
 | `gsp.py verify` | The copy of the core in the plugin is not modified. |
 | Export test | The native library exports only the three `gsp_` functions. On macOS, the library is arm64 with a minimum OS of 12.4. |
-| `Replay` | Each recorded call gives the recorded output on this platform. |
+| `gsp.py interface --check` | `INTERFACE.md` agrees with the signatures in the native library. |
+| `Replay` | Each recorded call gives the recorded output on this platform, with empty caches and after other calls. |
 | `EachFunctionHasACase` | Each native function has one recorded call or more. |
-| `ThreadsGiveTheSameOutput` | Concurrent calls give the recorded output. |
+| `ThreadsGiveTheSameOutput` | Concurrent calls give the same output as one call. |
 | `BadInputDoesNotCrash` | A changed input gives a result or an error. It does not stop the process. |
 | `gsp.py check-package` | The package has no assembly that Rhino supplies and no version 1 file. Its native library has the correct name and architecture. |
 
@@ -71,6 +88,7 @@ A recorded call is a case file: a small binary file in `tests/cases/` with the i
 The checks have limits:
 
 - A case file records what a function did. It does not prove that the result is correct. A test of yours must assert a result that you know from a different source.
+- The name of an array is a string. A wrong name is an error at the first call, not at compile time.
 - No check starts Rhino. The Rhino adapter and the components are compiled but not run.
 
 ## Start a plugin
@@ -97,13 +115,14 @@ The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for
 
 | Path | Content |
 |------|---------|
-| `core/SPEC.md` | The contract: C ABI, bundle format, conventions, case files. |
+| `core/SPEC.md` | The contract: C ABI, bundle format, conventions, case files, function signatures. |
 | `core/AGENTS.md` | Rules and procedures for agents. |
-| `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp.cpp` and the CMake helper. |
+| `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp/cache.h`, the sources and the CMake helper. |
 | `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
-| `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `check-package`, `inspect`. |
+| `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
 | `core-tests/` | Tests of the core. |
-| `native/`, `plugin/`, `tests/` | The example plugin: five C++ functions, their components and their tests. |
+| `native/`, `plugin/`, `tests/` | The example plugin: seven C++ functions, their components and their tests. |
+| `INTERFACE.md` | The signatures of the functions of the example plugin. |
 
 ## Requirements
 

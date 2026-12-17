@@ -26,6 +26,7 @@ example plugin that uses the core.
 | `plugin/`     | Example plugin: Grasshopper components.                        |
 | `tests/`      | Example plugin: tests and case files.                          |
 | `gsp.lock`    | The version and the hashes of `core/`.                         |
+| `INTERFACE.md` | The signatures of the example functions. The tool writes it.  |
 
 ## Rules for a change in `core/`
 
