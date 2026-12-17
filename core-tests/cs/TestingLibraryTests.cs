@@ -1,0 +1,186 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+
+namespace Gsp.CoreTests;
+
+public class TestingLibraryTests {
+  [Fact]
+  public void BundleComparerUsesTolerancesAndSpecialValueRules() {
+    Bundle expected = new Bundle()
+        .Add("near", 1.0)
+        .Add("nan", double.NaN)
+        .Add("positive_infinity", double.PositiveInfinity)
+        .Add("finite", 2.0);
+    Bundle within = new Bundle()
+        .Add("near", 1.0 + 1e-9)
+        .Add("nan", double.NaN)
+        .Add("positive_infinity", double.PositiveInfinity)
+        .Add("finite", 2.0);
+    Assert.Empty(BundleComparer.Compare(expected, within, 1e-9, 1e-9));
+
+    Bundle beyond = new Bundle()
+        .Add("near", 1.0 + 3e-9)
+        .Add("nan", double.NaN)
+        .Add("positive_infinity", double.PositiveInfinity)
+        .Add("finite", 2.0);
+    Assert.Contains("array \"near\"", BundleComparer.Compare(expected, beyond, 1e-9, 1e-9)[0]);
+    Assert.False(BundleComparer.ValuesAreEqual(double.PositiveInfinity, 1.0, 100, 100));
+    Assert.False(BundleComparer.ValuesAreEqual(1.0, double.PositiveInfinity, 100, 100));
+    Assert.False(BundleComparer.ValuesAreEqual(double.PositiveInfinity, 1.0, 100, 0));
+    Assert.False(BundleComparer.ValuesAreEqual(double.PositiveInfinity, 1.0, 0, 100));
+    Assert.False(BundleComparer.ValuesAreEqual(1.0, double.PositiveInfinity, 100, 0));
+    Assert.False(BundleComparer.ValuesAreEqual(1.0, double.PositiveInfinity, 0, 100));
+    Assert.False(BundleComparer.ValuesAreEqual(
+        double.NegativeInfinity, double.PositiveInfinity, 0, 0));
+    Assert.True(BundleComparer.ValuesAreEqual(
+        float.PositiveInfinity, float.PositiveInfinity, 0, 0));
+    Assert.True(BundleComparer.ValuesAreEqual(double.NaN, double.NaN, 0, 0));
+  }
+
+  [Fact]
+  public void BundleComparerReportsNamesDtypesAndShapes() {
+    Bundle expected = new Bundle().Add("value", new double[] { 1, 2 }, 1, 2).Add("gone", 3);
+    Bundle actual = new Bundle().Add("value", new[] { 1, 2 }, 2, 1).Add("extra", true);
+    IReadOnlyList<string> differences = BundleComparer.Compare(expected, actual, 0, 0);
+    Assert.Contains(differences, line => line.Contains("type f64", StringComparison.Ordinal));
+    Assert.Contains(differences, line => line.Contains("shape 1 x 2", StringComparison.Ordinal));
+    Assert.Contains(differences, line => line.Contains("\"gone\" is missing", StringComparison.Ordinal));
+    Assert.Contains(differences, line => line.Contains("\"extra\" is not expected", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void CaseFileRoundTripsSuccessAndErrorCases() {
+    Bundle input = new Bundle().Add("label", "雪").Add("ids", new[] { 2, 7 });
+    Bundle output = new Bundle().Add("result", new double[] { 1, 2 }, 1, 2);
+    CaseFile success = CaseFile.ForSuccess("example.test", input, output, 1e-8, 1e-10);
+    CaseFile parsedSuccess = CaseFile.FromBundle(Bundle.Parse(success.ToBytes()));
+    Assert.Equal("example.test", parsedSuccess.Function);
+    Assert.Equal("雪", parsedSuccess.Input.GetString("label"));
+    Assert.Equal(new[] { 2, 7 }, parsedSuccess.Input.GetInts("ids"));
+    Assert.Equal(new double[] { 1, 2 }, parsedSuccess.Output!.GetDoubles("result"));
+    Assert.Equal(1e-8, parsedSuccess.Rtol);
+    Assert.Equal(1e-10, parsedSuccess.Atol);
+
+    CaseFile error = CaseFile.ForError("example.test", input, "face is invalid");
+    CaseFile parsedError = CaseFile.FromBundle(Bundle.Parse(error.ToBytes()));
+    Assert.True(parsedError.IsErrorCase);
+    Assert.Equal("face is invalid", parsedError.Error);
+    Assert.Null(parsedError.Output);
+
+    using var folder = new TemporaryFolder();
+    string path = Path.Combine(folder.Path, "example.test", "round_trip.gspb");
+    success.Write(path);
+    CaseFile read = CaseFile.Read(path);
+    Assert.Equal(success.ToBytes(), read.ToBytes());
+  }
+
+  [Fact]
+  public void CaseFileRejectsEachMalformedEntryForm() {
+    AssertMalformed(new Bundle(), "entry \"__fn\" is missing");
+    AssertMalformed(new Bundle().Add("__fn", "Bad.Name"), "which is not a function name");
+    AssertMalformed(new Bundle().Add("__fn", 1), "must be a string");
+    AssertMalformed(new Bundle().Add("__fn", new byte[] { 1, 2 }, 1, 2), "must be a string");
+    AssertMalformed(new Bundle().Add("__fn", new byte[] { 255 }), "not valid UTF-8");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__error", 2), "must be a string");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__error", new byte[] { 255 }), "not valid UTF-8");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__error", ""), "is an empty string");
+
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("out/value", 2)
+        .Add("__error", "bad"), "has the entry \"__error\"");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("other", 2),
+        "is not an entry of a case file");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("in/", 2),
+        "has no array name after");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("out/", 2),
+        "has no array name after");
+
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__rtol", 1),
+        "must be an f64 scalar");
+    AssertMalformed(new Bundle().Add("__fn", "example.test")
+        .Add("__rtol", new double[] { 1, 2 }, 1, 2), "must be an f64 scalar");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__rtol", double.NaN),
+        "a tolerance must be 0 or larger");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__atol", -1.0),
+        "a tolerance must be 0 or larger");
+  }
+
+  [Fact]
+  public void CaseFolderLoadsOnlyCasesAtTheFunctionPath() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("x", 1);
+    Bundle output = new Bundle().Add("y", 2);
+    CoreTestSupport.WriteSuccessCase(folder.Path, "example.test", "valid", input, output);
+    CaseFile.ForSuccess("example.test", input, output)
+        .Write(Path.Combine(folder.Path, "wrong_folder", "bad.gspb"));
+    File.WriteAllBytes(Path.Combine(folder.Path, "example.test", "malformed.gspb"), new byte[] { 1 });
+
+    IReadOnlyList<string> paths = CaseFolder.Find(folder.Path);
+    Assert.Equal(new[] {
+      "example.test/valid.gspb",
+      "example.test/malformed.gspb",
+      "wrong_folder/bad.gspb"
+    }.OrderBy(static path => path, StringComparer.Ordinal), paths);
+    IReadOnlyList<LoadedCase> loaded = CaseFolder.Load(folder.Path);
+    Assert.Equal(3, loaded.Count);
+    Assert.Contains(loaded, item => item.RelativePath == "example.test/valid.gspb" && item.Case is not null);
+    Assert.Contains(loaded, item => item.RelativePath == "example.test/malformed.gspb" &&
+                                    item.Problem!.Contains("not a valid bundle", StringComparison.Ordinal));
+    Assert.Contains(loaded, item => item.RelativePath == "wrong_folder/bad.gspb" &&
+                                    item.Problem!.Contains("must be at", StringComparison.Ordinal));
+    Assert.Empty(CaseFolder.Load(Path.Combine(folder.Path, "missing")));
+  }
+
+  [Fact]
+  public void InputMutationsAreStableAndDoNotChangeTheInputArrays() {
+    Bundle input = new Bundle()
+        .Add("V", new double[] { 0, 1, 2, 3, 4, 5 }, 2, 3)
+        .Add("F", new[] { 0, 1, 2, 3, 4, 5 }, 2, 3)
+        .Add("vertex_count", 6)
+        .Add("weights", new[] { 0.5f, 1.5f });
+    Array[] before = input.Entries.Select(static entry => (Array)entry.Data.Clone()).ToArray();
+    IReadOnlyList<InputMutation> first = InputMutations.For(input);
+    IReadOnlyList<InputMutation> second = InputMutations.For(input);
+    Assert.Equal(first.Select(static item => item.Description), second.Select(static item => item.Description));
+    Assert.Equal(first.Select(static item => Convert.ToHexString(item.ToBytes())),
+                 second.Select(static item => Convert.ToHexString(item.ToBytes())));
+    for (int i = 0; i < input.Count; i++) {
+      Assert.Equal(before[i], input.Entries[i].Data);
+    }
+
+    string[] descriptions = first.Select(static item => item.Description).ToArray();
+    Assert.Contains(InputMutations.NoInputBundle, descriptions);
+    Assert.Contains("\"V\": the entry is removed", descriptions);
+    Assert.Contains("\"V\": the array has 0 rows", descriptions);
+    Assert.Contains("\"V\": the array has only the first 1 of its 2 rows", descriptions);
+    Assert.Contains("\"V\": the type is i32 in place of f64, and all values are 0", descriptions);
+    Assert.Contains("\"V\": all values are NaN", descriptions);
+    Assert.Contains("\"V\": all values are +Infinity", descriptions);
+    Assert.Contains("\"V\": all values are 0", descriptions);
+    Assert.Contains("\"V\": the first value is NaN", descriptions);
+    Assert.Contains("\"F\": all values are -1", descriptions);
+    Assert.Contains("\"F\": all values are 2147483647", descriptions);
+    Assert.Contains("\"F\": the first value is -1", descriptions);
+    Assert.Contains("\"F\": the first value is 2147483647", descriptions);
+    Assert.Contains("\"F\": the last value is -1", descriptions);
+    Assert.Contains("\"F\": the last value is 2147483647", descriptions);
+    Assert.Contains("\"F\": each value is 1 larger", descriptions);
+    Assert.Contains("\"vertex_count\": the value is -1", descriptions);
+    Assert.Contains("\"vertex_count\": the value is 0", descriptions);
+    Assert.Contains("\"vertex_count\": the value is 1 larger", descriptions);
+    Assert.Contains("\"weights\": all values are NaN", descriptions);
+    Assert.Contains("\"weights\": all values are +Infinity", descriptions);
+    Assert.Contains("\"weights\": all values are 0", descriptions);
+    Assert.Contains("\"weights\": the first value is NaN", descriptions);
+  }
+
+  private static void AssertMalformed(Bundle bundle, string problem) {
+    GspException error = Assert.Throws<GspException>(() => CaseFile.FromBundle(bundle));
+    Assert.Equal(GspStatus.BadInput, error.Status);
+    Assert.Contains(problem, error.Message, StringComparison.Ordinal);
+  }
+}

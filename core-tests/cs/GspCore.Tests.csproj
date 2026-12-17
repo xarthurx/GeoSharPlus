@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The tests of the C# core (core/cs). Only the upstream repository has this project.
+    The tests call the native library of the example plugin. Build it first with the
+    commands at the top of native/CMakeLists.txt.
+
+    Run:  dotnet test core-tests/cs
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- An xunit.v3 test project is an executable. -->
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Gsp.CoreTests</RootNamespace>
+
+    <GspTesting>true</GspTesting>
+    <GspRhino>false</GspRhino>
+    <!-- The generic tests of this project replay the case files of the example plugin. -->
+    <GspCasesDir>$(MSBuildThisFileDirectory)../../tests/cases/</GspCasesDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <!-- xunit.v3.mtp-off runs through VSTest, so "dotnet test" works with each .NET SDK. -->
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <!--
+      RhinoCommon compiles core/cs/Rhino. This project keeps the runtime assets: the tests run
+      the parts of the adapter that use only managed RhinoCommon types (points, vectors,
+      transformations, mesh faces). A test never creates a Rhino object that needs the
+      native core of Rhino.
+    -->
+    <PackageReference Include="RhinoCommon" Version="8.21.25188.17001" IncludeAssets="compile; runtime" Condition="'$(GspRhino)' == 'true'" />
+  </ItemGroup>
+
+  <Import Project="../../core/cs/Gsp.targets" />
+
+</Project>
