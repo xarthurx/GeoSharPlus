@@ -81,7 +81,7 @@ public sealed class VertexAdjacencyComponent : GspComponent {
   protected override void Solve(IGH_DataAccess da) {
     Mesh mesh = new Mesh();
     if (!da.GetData(0, ref mesh)) return;
-    var input = new Bundle().AddMesh(mesh).Add("vertex_count", mesh.Vertices.Count);
+    var input = new Bundle().AddMesh(mesh);
     int[][] adjacency = Native.Call("example.vertex_adjacency", input).GetRaggedInts("adjacency");
     var tree = new GH_Structure<GH_Integer>();
     for (int i = 0; i < adjacency.Length; i++) {
@@ -90,6 +90,69 @@ public sealed class VertexAdjacencyComponent : GspComponent {
       foreach (int vertex in adjacency[i]) tree.Append(new GH_Integer(vertex), path);
     }
     da.SetDataTree(0, tree);
+  }
+}
+
+public sealed class SmoothScalarComponent : GspComponent {
+  public SmoothScalarComponent()
+      : base("Smooth Scalar", "Smooth", "Average a scalar field over face-edge neighbors.", "GSP", "Examples") {
+  }
+
+  public override Guid ComponentGuid => new Guid("CA9FC61C-7905-4C2D-9906-A58B00FD9B8D");
+
+  protected override void RegisterInputParams(GH_InputParamManager pManager) {
+    pManager.AddMeshParameter("Mesh", "M", "Input mesh.", GH_ParamAccess.item);
+    pManager.AddNumberParameter("Values", "S", "One scalar value for each vertex.", GH_ParamAccess.list);
+    pManager.AddIntegerParameter("Iterations", "I", "Number of smoothing steps. Default is 1.", GH_ParamAccess.item);
+    pManager[2].Optional = true;
+  }
+
+  protected override void RegisterOutputParams(GH_OutputParamManager pManager) {
+    pManager.AddNumberParameter("Values", "S", "Smoothed scalar values.", GH_ParamAccess.list);
+  }
+
+  protected override void Solve(IGH_DataAccess da) {
+    Mesh mesh = new Mesh();
+    var values = new List<double>();
+    if (!da.GetData(0, ref mesh) || !da.GetDataList(1, values)) return;
+    int iterations = 1;
+    bool hasIterations = da.GetData(2, ref iterations);
+    var input = new Bundle().AddMesh(mesh).Add("S", values.ToArray());
+    if (hasIterations) input.Add("iterations", iterations);
+    double[] smoothed = Native.Call("example.smooth_scalar", input).GetDoubles("S", 1);
+    da.SetDataList(0, smoothed);
+  }
+}
+
+public sealed class SamplePointsComponent : GspComponent {
+  public SamplePointsComponent()
+      : base("Sample Points", "Sample", "Sample points on a mesh surface.", "GSP", "Examples") {
+  }
+
+  public override Guid ComponentGuid => new Guid("A36E34E4-15B9-48D5-AE84-F2F14BAA477D");
+
+  protected override void RegisterInputParams(GH_InputParamManager pManager) {
+    pManager.AddMeshParameter("Mesh", "M", "Input triangle mesh.", GH_ParamAccess.item);
+    pManager.AddIntegerParameter("Count", "N", "Number of points to sample.", GH_ParamAccess.item);
+    pManager.AddIntegerParameter("Seed", "S", "Seed for the random generator.", GH_ParamAccess.item);
+  }
+
+  protected override void RegisterOutputParams(GH_OutputParamManager pManager) {
+    pManager.AddPointParameter("Points", "P", "Sampled surface points.", GH_ParamAccess.list);
+    pManager.AddIntegerParameter("Face Indices", "F", "Index of the triangle for each point.", GH_ParamAccess.list);
+  }
+
+  protected override void Solve(IGH_DataAccess da) {
+    Mesh mesh = new Mesh();
+    int count = 0;
+    int seed = 0;
+    if (!da.GetData(0, ref mesh) || !da.GetData(1, ref count) || !da.GetData(2, ref seed)) return;
+    var input = new Bundle().AddMesh(mesh, faces: MeshFaces.Triangles)
+        .Add("count", count)
+        .Add("seed", (long)seed);
+    Bundle output = Native.Call("example.sample_points", input);
+    da.SetDataList(0, output.GetPoints("P"));
+    da.SetDataList(1, output.GetInts("face", 1));
   }
 }
 

@@ -1,15 +1,19 @@
 // Example functions for meshes.
 //
 // Each function has the same structure:
-// 1. Read the inputs from `in`. Give the column count that the function expects.
-// 2. Validate each index and each value before you use it.
-// 3. Compute the result.
-// 4. Add the outputs to `out`.
-// Throw gsp::Error to report a problem to the user of the plugin.
+// 1. The signature declares the inputs and the outputs. The core validates each call
+//    against it: the types, the shapes and each vertex index of a mesh.
+// 2. Read the inputs from `in`.
+// 3. Validate each condition that the signature cannot express, for example a range.
+//    Throw gsp::Error to report a problem to the user of the plugin.
+// 4. Compute the result.
+// 5. Add the outputs to `out`.
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <map>
+#include <random>
 #include <span>
 #include <string>
 #include <utility>
@@ -17,34 +21,11 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <gsp/cache.h>
 #include <gsp/eigen.h>
 #include <gsp/gsp.h>
 
 namespace {
-
-// Throws gsp::Error if a face has a vertex index that is not in the mesh.
-void check_face_indices(const gsp::ArrayView<int32_t>& F, size_t vertex_count) {
-  for (size_t f = 0; f < F.rows; ++f) {
-    for (size_t k = 0; k < F.cols; ++k) {
-      const int32_t v = F(f, k);
-      if (v < 0 || static_cast<size_t>(v) >= vertex_count) {
-        throw gsp::Error("face " + std::to_string(f) + " has the vertex index " +
-                         std::to_string(v) + ", but the mesh has " +
-                         std::to_string(vertex_count) + " vertices");
-      }
-    }
-  }
-}
-
-// Reads the faces "F" of a triangle mesh (3 columns) or a quad mesh (4 columns).
-gsp::ArrayView<int32_t> read_faces(const gsp::Reader& in, size_t vertex_count) {
-  const auto F = in.i32("F");
-  if (F.cols != 3 && F.cols != 4) {
-    throw gsp::Error("F must have 3 or 4 columns, but it has " + std::to_string(F.cols));
-  }
-  check_face_indices(F, vertex_count);
-  return F;
-}
 
 // Calls visit(a, b) for each edge of each face. The face (a, b, c, d) has the edges
 // ab, bc, cd and da. An edge from a vertex to itself does not count: a quad mesh can
@@ -60,6 +41,22 @@ void for_each_face_edge(const gsp::ArrayView<int32_t>& F, Visit visit) {
       }
     }
   }
+}
+
+using Adjacency = std::vector<std::vector<int32_t>>;
+
+// Returns the sorted, unique face-edge neighbors of each vertex.
+Adjacency make_vertex_adjacency(const gsp::MeshView& mesh) {
+  Adjacency adjacency(mesh.V.rows);
+  for_each_face_edge(mesh.F, [&adjacency](int32_t a, int32_t b) {
+    adjacency[static_cast<size_t>(a)].push_back(b);
+    adjacency[static_cast<size_t>(b)].push_back(a);
+  });
+  for (std::vector<int32_t>& neighbors : adjacency) {
+    std::sort(neighbors.begin(), neighbors.end());
+    neighbors.erase(std::unique(neighbors.begin(), neighbors.end()), neighbors.end());
+  }
+  return adjacency;
 }
 
 // Returns (b - a) x (c - a). The length of this vector is two times the triangle area.
@@ -78,9 +75,13 @@ std::array<double, 3> triangle_cross(std::span<const double> a,
 //   out: centroid f64 1 x 3. area f64 scalar.
 // A quad (a, b, c, d) counts as the triangles (a, b, c) and (a, c, d). If the area is 0,
 // the centroid is the mean of the vertices.
-GSP_FUNCTION("example.mesh_centroid", in, out) {
-  const auto V = in.f64("V", 3);
-  const auto F = read_faces(in, V.rows);
+GSP_FUNCTION("example.mesh_centroid", in, out,
+             gsp::input_mesh(),
+             gsp::output("centroid", gsp::f64).shape(1, 3),
+             gsp::output_scalar("area", gsp::f64)) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const auto& V = mesh.V;
+  const auto& F = mesh.F;
   if (F.rows == 0) {
     throw gsp::Error("the mesh has no faces");
   }
@@ -126,10 +127,12 @@ GSP_FUNCTION("example.mesh_centroid", in, out) {
 //   in:  V f64 n x 3. F i32 m x 3.
 //   out: N f64 n x 3. A vertex with no faces, or with a normal sum of zero, gets (0, 0, 0).
 // This function shows the Eigen adapters: gsp::map reads without a copy, gsp::add writes.
-GSP_FUNCTION("example.vertex_normals", in, out) {
-  const auto V = gsp::map(in.f64("V", 3));
-  const auto F = in.i32("F", 3);
-  check_face_indices(F, static_cast<size_t>(V.rows()));
+GSP_FUNCTION("example.vertex_normals", in, out,
+             gsp::input_mesh().triangles(),
+             gsp::output_points("N").rows_of("V")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const auto V = gsp::map(mesh.V);
+  const auto& F = mesh.F;
 
   gsp::RowMatrix<double> N = gsp::RowMatrix<double>::Zero(V.rows(), 3);
   for (size_t f = 0; f < F.rows; ++f) {
@@ -154,27 +157,15 @@ GSP_FUNCTION("example.vertex_normals", in, out) {
 }
 
 // example.vertex_adjacency: the neighbors of each vertex.
-//   in:  F i32 m x 3 or m x 4. vertex_count i32 scalar.
+//   in:  V f64 n x 3. F i32 m x 3 or m x 4.
 //   out: adjacency, a list of integer lists with one list for each vertex. List v has the
 //        vertices that share a face edge with vertex v, sorted and without duplicates.
 // The diagonals of a quad are not edges.
-GSP_FUNCTION("example.vertex_adjacency", in, out) {
-  const int32_t vertex_count = in.scalar<int32_t>("vertex_count");
-  if (vertex_count < 0) {
-    throw gsp::Error("vertex_count must be 0 or more, but it is " + std::to_string(vertex_count));
-  }
-  const auto F = read_faces(in, static_cast<size_t>(vertex_count));
-
-  std::vector<std::vector<int32_t>> adjacency(static_cast<size_t>(vertex_count));
-  for_each_face_edge(F, [&adjacency](int32_t a, int32_t b) {
-    adjacency[a].push_back(b);
-    adjacency[b].push_back(a);
-  });
-  for (std::vector<int32_t>& neighbors : adjacency) {
-    std::sort(neighbors.begin(), neighbors.end());
-    neighbors.erase(std::unique(neighbors.begin(), neighbors.end()), neighbors.end());
-  }
-
+GSP_FUNCTION("example.vertex_adjacency", in, out,
+             gsp::input_mesh(),
+             gsp::output_ragged("adjacency")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const Adjacency adjacency = make_vertex_adjacency(mesh);
   out.add_ragged_i32("adjacency", adjacency);
 }
 
@@ -182,9 +173,14 @@ GSP_FUNCTION("example.vertex_adjacency", in, out) {
 //   in:  V f64 n x 3. F i32 m x 3 or m x 4. label string, optional. The default is "mesh".
 //   out: summary string, "<label>: <n> vertices, <m> faces". is_closed bool.
 // A mesh is closed if it has one edge or more and each edge belongs to exactly two faces.
-GSP_FUNCTION("example.mesh_summary", in, out) {
-  const auto V = in.f64("V", 3);
-  const auto F = read_faces(in, V.rows);
+GSP_FUNCTION("example.mesh_summary", in, out,
+             gsp::input_mesh(),
+             gsp::input_string("label").optional(),
+             gsp::output_string("summary"),
+             gsp::output_bool("is_closed")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const auto& V = mesh.V;
+  const auto& F = mesh.F;
   const std::string label = in.has("label") ? in.str("label") : "mesh";
 
   // Count the faces at each edge. The key of an edge is (smaller index, larger index).
@@ -199,4 +195,153 @@ GSP_FUNCTION("example.mesh_summary", in, out) {
   out.add_str("summary", label + ": " + std::to_string(V.rows) + " vertices, " +
                              std::to_string(F.rows) + " faces");
   out.add_scalar("is_closed", is_closed);
+}
+
+// example.smooth_scalar: one iteration replaces the value of each vertex by the mean of
+// the values of its neighbors. A vertex with no neighbor keeps its value.
+//   in:  V f64 n x 3. F i32 m x 3 or m x 4. S f64 n x 1. iterations i32 scalar, optional.
+//        The default is 1.
+//   out: S f64 n x 1.
+// This function shows a cache. The neighbors depend only on F and on the vertex count, so
+// the key of the cache has these two inputs. A second call with the same mesh and other
+// values does not compute the neighbors again.
+GSP_FUNCTION("example.smooth_scalar", in, out,
+             gsp::input_mesh(),
+             gsp::input("S", gsp::f64).cols(1).rows_of("V"),
+             gsp::input_scalar("iterations", gsp::i32).optional(),
+             gsp::output("S", gsp::f64).cols(1).rows_of("V")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const auto values = in.f64("S", 1);
+  const int32_t iterations = in.scalar_or<int32_t>("iterations", 1);
+  if (iterations < 0 || iterations > 1000) {
+    throw gsp::Error("iterations must be from 0 to 1000, but it is " +
+                     std::to_string(iterations));
+  }
+
+  static gsp::Cache<Adjacency> adjacency_cache;
+  gsp::CacheKey key;
+  key.add(mesh.F).add_value(mesh.vertex_count());
+  const std::shared_ptr<const Adjacency> adjacency =
+      adjacency_cache.get_or_make(key, [&mesh] { return make_vertex_adjacency(mesh); });
+
+  std::vector<double> current(values.span().begin(), values.span().end());
+  std::vector<double> next(current.size());
+  for (int32_t iteration = 0; iteration < iterations; ++iteration) {
+    next = current;
+    for (size_t vertex = 0; vertex < current.size(); ++vertex) {
+      const std::vector<int32_t>& neighbors = (*adjacency)[vertex];
+      if (neighbors.empty()) {
+        continue;
+      }
+      double scale = 0.0;
+      for (int32_t neighbor : neighbors) {
+        scale = std::max(scale, std::abs(current[static_cast<size_t>(neighbor)]));
+      }
+      if (scale == 0.0) {
+        next[vertex] = 0.0;
+        continue;
+      }
+      double scaled_sum = 0.0;
+      for (int32_t neighbor : neighbors) {
+        scaled_sum += current[static_cast<size_t>(neighbor)] / scale;
+      }
+      const double scaled_mean = std::clamp(
+          scaled_sum / static_cast<double>(neighbors.size()), -1.0, 1.0);
+      next[vertex] = scaled_mean * scale;
+    }
+    current.swap(next);
+  }
+  out.add_f64("S", current.data(), current.size(), 1);
+}
+
+// example.sample_points: random points on the surface of a triangle mesh. The probability
+// of a face is in proportion to its area.
+//   in:  V f64 n x 3. F i32 m x 3. count i32 scalar. seed i64 scalar.
+//   out: P f64 count x 3. face i32 count x 1: the face of each point.
+// This function shows a seed. Each call makes a new generator from the seed, so the same
+// input gives the same output. The function converts the values of the generator with its
+// own arithmetic: the distributions of the standard library give different numbers on
+// different platforms.
+GSP_FUNCTION("example.sample_points", in, out,
+             gsp::input_mesh().triangles(),
+             gsp::input_scalar("count", gsp::i32),
+             gsp::input_scalar("seed", gsp::i64),
+             gsp::output_points("P"),
+             gsp::output("face", gsp::i32).cols(1).rows_of("P").index_of("F")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const int32_t count = in.scalar<int32_t>("count");
+  if (count < 0 || count > 1000000) {
+    throw gsp::Error("count must be from 0 to 1000000, but it is " + std::to_string(count));
+  }
+  if (count == 0) {
+    out.add_f64("P", nullptr, 0, 3);
+    out.add_i32("face", nullptr, 0, 1);
+    return;
+  }
+  const int64_t seed = in.scalar<int64_t>("seed");
+
+  // area_to[f] is the area of the faces 0 to f. A face with the area 0 has the value of
+  // the face before it.
+  std::vector<double> area_to(mesh.F.rows);
+  double total_area = 0.0;
+  size_t last_positive_face = 0;
+  for (size_t face = 0; face < mesh.F.rows; ++face) {
+    const auto a = mesh.V.row(static_cast<size_t>(mesh.F(face, 0)));
+    const auto b = mesh.V.row(static_cast<size_t>(mesh.F(face, 1)));
+    const auto c = mesh.V.row(static_cast<size_t>(mesh.F(face, 2)));
+    const auto cross = triangle_cross(a, b, c);
+    const double area = 0.5 * std::hypot(cross[0], cross[1], cross[2]);
+    if (!std::isfinite(area)) {
+      throw gsp::Error("face " + std::to_string(face) + " has a nonfinite area " +
+                       std::to_string(area));
+    }
+    total_area += area;
+    if (!std::isfinite(total_area)) {
+      throw gsp::Error("total mesh area became nonfinite at face " + std::to_string(face) +
+                       " with area " + std::to_string(area) + "; total is " +
+                       std::to_string(total_area));
+    }
+    area_to[face] = total_area;
+    if (area > 0.0) {
+      last_positive_face = face;
+    }
+  }
+  if (total_area == 0.0) {
+    throw gsp::Error("the mesh surface area is 0, but count is " + std::to_string(count));
+  }
+
+  const size_t sample_count = static_cast<size_t>(count);
+  std::vector<double> points(3 * sample_count);
+  std::vector<int32_t> sampled_faces(sample_count);
+  std::mt19937_64 generator(static_cast<std::mt19937_64::result_type>(seed));
+  // A number from 0 to 1, without 1, from the first 53 bits of the generator.
+  const auto unit_random = [&generator]() {
+    return static_cast<double>(generator() >> 11) * 0x1.0p-53;
+  };
+
+  for (size_t sample = 0; sample < sample_count; ++sample) {
+    // The first face whose area_to is larger than the target has an area larger than 0.
+    // A binary search finds it. If rounding makes the target equal to the total area, no
+    // face is larger: the last face with an area is then the result.
+    const double target = unit_random() * total_area;
+    const auto found = std::upper_bound(area_to.begin(), area_to.end(), target);
+    const size_t selected_face =
+        found == area_to.end() ? last_positive_face : static_cast<size_t>(found - area_to.begin());
+
+    const double root = std::sqrt(unit_random());
+    const double second = unit_random();
+    const double wa = 1.0 - root;
+    const double wb = root * (1.0 - second);
+    const double wc = root * second;
+    const auto a = mesh.V.row(static_cast<size_t>(mesh.F(selected_face, 0)));
+    const auto b = mesh.V.row(static_cast<size_t>(mesh.F(selected_face, 1)));
+    const auto c = mesh.V.row(static_cast<size_t>(mesh.F(selected_face, 2)));
+    for (size_t axis = 0; axis < 3; ++axis) {
+      points[3 * sample + axis] = wa * a[axis] + wb * b[axis] + wc * c[axis];
+    }
+    sampled_faces[sample] = static_cast<int32_t>(selected_face);
+  }
+
+  out.add_f64("P", points.data(), sample_count, 3);
+  out.add_i32("face", sampled_faces.data(), sample_count, 1);
 }
