@@ -10,9 +10,14 @@ namespace Gsp;
 internal static class BundleComparer {
   // Returns one line for each difference between the two bundles. An empty list means that
   // the bundles are equal. The entry order does not matter.
-  public static IReadOnlyList<string> Compare(Bundle expected, Bundle actual, double rtol, double atol) {
+  public static IReadOnlyList<string> Compare(Bundle expected, Bundle actual, double rtol, double atol,
+                                              IReadOnlyList<string>? loose = null) {
     ArgumentNullException.ThrowIfNull(expected);
     ArgumentNullException.ThrowIfNull(actual);
+
+    HashSet<string>? looseNames = loose is { Count: > 0 }
+        ? new HashSet<string>(loose, StringComparer.Ordinal)
+        : null;
 
     var actualByName = new Dictionary<string, BundleEntry>(StringComparer.Ordinal);
     foreach (BundleEntry entry in actual.Entries) {
@@ -29,17 +34,21 @@ internal static class BundleComparer {
                   "but the actual bundle has no array with this name");
         continue;
       }
+      bool isLoose = looseNames?.Contains(e.Name) == true;
       bool sameType = a.DType == e.DType;
-      bool sameShape = a.Rows == e.Rows && a.Cols == e.Cols;
+      bool sameColumns = a.Cols == e.Cols;
+      bool sameShape = a.Rows == e.Rows && sameColumns;
       if (!sameType) {
         lines.Add($"{label}: expected the type {Bundle.DTypeName(e.DType)}, " +
                   $"but the actual type is {Bundle.DTypeName(a.DType)}");
       }
-      if (!sameShape) {
+      if (isLoose && !sameColumns) {
+        lines.Add($"{label}: expected {e.Cols} columns, but the actual array has {a.Cols} columns");
+      } else if (!isLoose && !sameShape) {
         lines.Add($"{label}: expected the shape {CaseText.Shape(e.Rows, e.Cols)}, " +
                   $"but the actual shape is {CaseText.Shape(a.Rows, a.Cols)}");
       }
-      if (sameType && sameShape && CompareValues(label, e, a, rtol, atol) is { } line) {
+      if (!isLoose && sameType && sameShape && CompareValues(label, e, a, rtol, atol) is { } line) {
         lines.Add(line);
       }
     }

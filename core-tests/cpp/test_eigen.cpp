@@ -38,9 +38,20 @@ std::vector<T> to_vector(const gsp::ArrayView<T>& view) {
 }  // namespace
 
 // test.transpose uses the adapters in a function: out.B is the transpose of in.A.
-GSP_FUNCTION("test.transpose", in, out) {
+GSP_FUNCTION("test.transpose", in, out,
+             gsp::input("A", gsp::f64),
+             gsp::output("B", gsp::f64)) {
   const auto A = gsp::map(in.f64("A"));
   gsp::add(out, "B", A.transpose());
+}
+
+GSP_FUNCTION("test.mesh_eigen_roundtrip", in, out,
+             gsp::input_mesh("input"),
+             gsp::output_mesh("output")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in, "input");
+  const Eigen::MatrixXd vertices = gsp::to_eigen<Eigen::MatrixXd>(mesh.V);
+  const gsp::RowMatrix<int32_t> faces = gsp::to_eigen<gsp::RowMatrix<int32_t>>(mesh.F);
+  gsp::add_mesh(out, vertices, faces, "output");
 }
 
 TEST_CASE("eigen.map_is_a_view_without_a_copy") {
@@ -192,6 +203,25 @@ TEST_CASE("eigen.add_writes_row_major_arrays") {
 
   // A second array with the same name is an error, as it is for the writer.
   CHECK_THROWS(gsp::add(writer, "A", A), gsp::Error, "two times");
+}
+
+TEST_CASE("eigen.add_mesh_writes_dense_vertex_and_face_arrays") {
+  Eigen::MatrixXd vertices(3, 3);
+  vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0;
+  gsp::RowMatrix<int32_t> faces(1, 3);
+  faces << 0, 1, 2;
+  gsp::Writer writer;
+  gsp::add_mesh(writer, vertices, faces, "input");
+  const Bytes input = writer.to_bytes();
+  const gsp::Reader reader(input.data(), input.size());
+  const gsp::MeshView mesh = gsp::read_mesh(reader, "input");
+  CHECK_EQ(mesh.V.rows, 3);
+  CHECK_EQ(mesh.F(0, 2), 2);
+
+  const support::Result result = support::call("test.mesh_eigen_roundtrip", input);
+  CHECK_EQ(result.status, 0);
+  const gsp::Reader output(result.bytes.data(), result.bytes.size());
+  CHECK_EQ(gsp::read_mesh(output, "output").F(0, 1), 1);
 }
 
 TEST_CASE("eigen.round_trip_through_a_function") {

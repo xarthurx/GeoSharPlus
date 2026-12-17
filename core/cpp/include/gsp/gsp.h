@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -28,6 +29,15 @@
 
 namespace gsp {
 
+class Reader;
+
+namespace detail {
+struct Signature;
+void attach_signature(Reader& reader, const Signature* signature);
+bool validated_mesh(const Reader& reader, std::string_view prefix);
+bool validated_ragged(const Reader& reader, std::string_view name);
+}
+
 // The value that gsp_abi_version returns.
 inline constexpr int32_t kAbiVersion = 2;
 // The format version in the header of a bundle.
@@ -35,6 +45,12 @@ inline constexpr uint32_t kBundleFormat = 1;
 
 // The element type of an array.
 enum class DType : uint32_t { F64 = 1, I32 = 2, U8 = 3, I64 = 4, F32 = 5 };
+
+inline constexpr DType f64 = DType::F64;
+inline constexpr DType i32 = DType::I32;
+inline constexpr DType u8 = DType::U8;
+inline constexpr DType i64 = DType::I64;
+inline constexpr DType f32 = DType::F32;
 
 // The return value of gsp_call.
 enum class Status : int32_t {
@@ -52,12 +68,71 @@ class Error : public std::runtime_error {
   explicit Error(const std::string& message) : std::runtime_error(message) {}
 };
 
-// The Reader throws BadInput for a malformed bundle and for an array that is missing or
-// has the wrong type or shape. gsp_call then returns Status::BadInput and the message.
+// The Reader throws BadInput for a malformed bundle or an invalid array read. During input
+// validation, gsp_call returns Status::BadInput. If a registered function reads an
+// undeclared input or a value that disagrees with its signature, gsp_call returns
+// Status::InternalError.
 class BadInput : public Error {
  public:
   explicit BadInput(const std::string& message) : Error(message) {}
 };
+
+// Writer errors are programming faults. The dispatcher reports them as internal errors.
+class WriterError : public Error {
+ public:
+  explicit WriterError(const std::string& message) : Error(message) {}
+};
+
+enum class ParamDirection : uint8_t { Input, Output };
+enum class ParamKind : uint8_t { Array, Scalar, String, Ragged, Mesh };
+
+// A parameter declaration. Names and references point to the supplied string literals.
+// The registrar copies the declaration and compiles its physical array slots.
+struct Param {
+  ParamDirection direction = ParamDirection::Input;
+  ParamKind kind = ParamKind::Array;
+  const char* name = nullptr;
+  DType dtype = DType::F64;
+  std::vector<uint32_t> column_counts;
+  std::optional<uint64_t> row_count;
+  const char* rows_reference = nullptr;
+  const char* index_reference = nullptr;
+  bool is_optional = false;
+  bool finite = false;
+  bool columns_requested = false;
+  bool rows_requested = false;
+  bool rows_reference_requested = false;
+  bool index_reference_requested = false;
+  bool finite_modifier_requested = false;
+  bool triangles_modifier_requested = false;
+
+  Param cols(uint32_t a) const;
+  Param cols(uint32_t a, uint32_t b) const;
+  Param cols(uint32_t a, uint32_t b, uint32_t c) const;
+  Param cols(uint32_t a, uint32_t b, uint32_t c, uint32_t d) const;
+  Param rows(uint64_t count) const;
+  Param shape(uint64_t row_count, uint32_t column_count) const;
+  Param rows_of(const char* array_name) const;
+  Param index_of(const char* array_name) const;
+  Param optional() const;
+  Param any_value() const;
+  Param triangles() const;
+};
+
+Param input(const char* name, DType dtype);
+Param output(const char* name, DType dtype);
+Param input_scalar(const char* name, DType dtype);
+Param output_scalar(const char* name, DType dtype);
+Param input_bool(const char* name);
+Param output_bool(const char* name);
+Param input_string(const char* name);
+Param output_string(const char* name);
+Param input_ragged(const char* name);
+Param output_ragged(const char* name);
+Param input_points(const char* name);
+Param output_points(const char* name);
+Param input_mesh(const char* prefix = "");
+Param output_mesh(const char* prefix = "");
 
 namespace detail {
 
@@ -197,6 +272,12 @@ class Reader {
   std::vector<uint64_t> owned_;    // the aligned copy of a bundle that was not aligned
   std::vector<Entry> entries_;     // in entry order
   std::vector<uint32_t> by_name_;  // indices into entries_, sorted by name
+  const detail::Signature* signature_ = nullptr;
+  bool signature_validated_ = false;
+
+  friend void detail::attach_signature(Reader&, const detail::Signature*);
+  friend bool detail::validated_mesh(const Reader&, std::string_view);
+  friend bool detail::validated_ragged(const Reader&, std::string_view);
 };
 
 // Collects the arrays of the output bundle.
@@ -261,6 +342,9 @@ class Writer {
   // Adds a list of integer lists as <name>.values and <name>.offsets.
   void add_ragged_i32(std::string_view name, const std::vector<std::vector<int32_t>>& lists);
 
+  // Borrow the output descriptors for signature validation. Data remains owned by Writer.
+  std::vector<Reader::Entry> descriptors() const;
+
   // Returns the serialized bundle as SPEC section 3 specifies.
   std::vector<uint8_t> to_bytes() const;
   // The length of the serialized bundle in bytes.
@@ -282,15 +366,54 @@ class Writer {
   std::set<std::string, std::less<>> names_;
 };
 
+namespace detail {
+void attach_signature(Reader& reader, const Signature* signature);
+bool validated_mesh(const Reader& reader, std::string_view prefix);
+bool validated_ragged(const Reader& reader, std::string_view name);
+bool declares_input(const Signature& signature, std::string_view name);
+std::string undeclared_input_message(const Signature& signature, std::string_view name);
+}
+
+// A borrowed view of a triangle or quad mesh. The arrays stay valid until the call ends.
+struct MeshView {
+  ArrayView<double> V;
+  ArrayView<int32_t> F;
+
+  size_t vertex_count() const noexcept {
+    return V.rows;
+  }
+  size_t face_count() const noexcept {
+    return F.rows;
+  }
+  size_t face_size() const noexcept {
+    return F.cols;
+  }
+};
+
+MeshView read_mesh(const Reader& in, std::string_view prefix = {});
+void add_mesh(Writer& out, const MeshView& mesh, std::string_view prefix = {});
+void add_mesh(Writer& out,
+              const double* V,
+              size_t vertex_count,
+              const int32_t* F,
+              size_t face_count,
+              size_t face_size,
+              std::string_view prefix = {});
+void add_mesh(Writer& out,
+              const ArrayView<double>& vertices,
+              const ArrayView<int32_t>& faces,
+              std::string_view prefix = {});
+
 // The signature of a native function.
 using Function = void (*)(const Reader& in, Writer& out);
+using SignatureFactory = std::vector<Param> (*)();
 
 // Registers a function when the library loads. GSP_FUNCTION creates the registrar. The
 // constructor does not throw: the registry records a name that is not valid, is reserved
 // or is registered two times as a fault. While a fault exists, each gsp_call fails with
 // Status::InternalError and a message that names all faults.
 struct Registrar {
-  Registrar(const char* name, Function fn) noexcept;
+  Registrar(const char* name, Function fn, SignatureFactory signature = nullptr) noexcept;
 };
 
 template <class T>
@@ -331,24 +454,28 @@ void Writer::add_scalar(std::string_view name, T value) {
 
 #define GSP_DETAIL_JOIN2(A, B) A##B
 #define GSP_DETAIL_JOIN(A, B) GSP_DETAIL_JOIN2(A, B)
-#define GSP_DETAIL_FUNCTION(NAME, IN, OUT, ID)                                              \
+#define GSP_DETAIL_FUNCTION(NAME, IN, OUT, ID, ...)                                         \
   static void GSP_DETAIL_JOIN(gsp_function_, ID)(const ::gsp::Reader&, ::gsp::Writer&);     \
   [[maybe_unused]] static const ::gsp::Registrar GSP_DETAIL_JOIN(gsp_registrar_, ID){       \
-      NAME, &GSP_DETAIL_JOIN(gsp_function_, ID)};                                           \
+      NAME, &GSP_DETAIL_JOIN(gsp_function_, ID),                                            \
+      []() -> std::vector<::gsp::Param> { return {__VA_ARGS__}; }};                         \
   static void GSP_DETAIL_JOIN(gsp_function_, ID)([[maybe_unused]] const ::gsp::Reader& IN,  \
                                                  [[maybe_unused]] ::gsp::Writer& OUT)
 
 // Defines a native function and registers it with the name NAME. IN is the name of the
 // const gsp::Reader& parameter. OUT is the name of the gsp::Writer& parameter.
 //
-//   GSP_FUNCTION("example.mesh_centroid", in, out) {
+//   GSP_FUNCTION("example.mesh_centroid", in, out,
+//                gsp::input_points("V"),
+//                gsp::output_scalar("area", gsp::f64)) {
 //     const auto V = in.f64("V", 3);
 //     ...
 //     out.add_scalar("area", area);
 //   }
 //
 // A name matches [a-z0-9_]+(\.[a-z0-9_]+)+. The prefix "gsp." is reserved for the core.
-#define GSP_FUNCTION(NAME, IN, OUT) GSP_DETAIL_FUNCTION(NAME, IN, OUT, __COUNTER__)
+#define GSP_FUNCTION(NAME, IN, OUT, ...)                                                   \
+  GSP_DETAIL_FUNCTION(NAME, IN, OUT, __COUNTER__, __VA_ARGS__)
 
 // The C ABI. A native library exports these three functions and no other symbol.
 // No C++ exception leaves these functions.

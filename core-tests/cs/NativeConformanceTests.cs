@@ -40,9 +40,13 @@ public class NativeConformanceTests {
     string[] expected = {
       "example.mesh_centroid",
       "example.mesh_summary",
+      "example.sample_points",
+      "example.smooth_scalar",
       "example.transform_points",
       "example.vertex_adjacency",
       "example.vertex_normals",
+      "gsp.clear_caches",
+      "gsp.describe",
       "gsp.echo",
       "gsp.info",
       "gsp.list"
@@ -73,9 +77,9 @@ public class NativeConformanceTests {
 
     GspException face = Assert.Throws<GspException>(
         () => Native.Call("example.mesh_centroid", CoreTestSupport.UnitSquare(4)));
-    Assert.Equal(GspStatus.FunctionError, face.Status);
+    Assert.Equal(GspStatus.BadInput, face.Status);
     Assert.Equal(
-        "example.mesh_centroid: face 0 has the vertex index 4, but the mesh has 4 vertices",
+        "example.mesh_centroid: input \"F\" has the index 4 at row 0, column 3, but \"V\" has 4 rows",
         face.Message);
 
     Assert.Equal(3, Native.CallRaw("gsp.echo", new byte[] { 1 }, out byte[] message));

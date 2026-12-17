@@ -57,7 +57,8 @@ public class TestingLibraryTests {
   public void CaseFileRoundTripsSuccessAndErrorCases() {
     Bundle input = new Bundle().Add("label", "雪").Add("ids", new[] { 2, 7 });
     Bundle output = new Bundle().Add("result", new double[] { 1, 2 }, 1, 2);
-    CaseFile success = CaseFile.ForSuccess("example.test", input, output, 1e-8, 1e-10);
+    CaseFile success = CaseFile.ForSuccess(
+        "example.test", input, output, 1e-8, 1e-10, new[] { "result" });
     CaseFile parsedSuccess = CaseFile.FromBundle(Bundle.Parse(success.ToBytes()));
     Assert.Equal("example.test", parsedSuccess.Function);
     Assert.Equal("雪", parsedSuccess.Input.GetString("label"));
@@ -65,6 +66,7 @@ public class TestingLibraryTests {
     Assert.Equal(new double[] { 1, 2 }, parsedSuccess.Output!.GetDoubles("result"));
     Assert.Equal(1e-8, parsedSuccess.Rtol);
     Assert.Equal(1e-10, parsedSuccess.Atol);
+    Assert.Equal(new[] { "result" }, parsedSuccess.Loose!);
 
     CaseFile error = CaseFile.ForError("example.test", input, "face is invalid");
     CaseFile parsedError = CaseFile.FromBundle(Bundle.Parse(error.ToBytes()));
@@ -92,6 +94,10 @@ public class TestingLibraryTests {
 
     AssertMalformed(new Bundle().Add("__fn", "example.test").Add("out/value", 2)
         .Add("__error", "bad"), "has the entry \"__error\"");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("out/value", 2)
+        .Add("__loose", "missing"), "loose name \"missing\" is not an \"out/\" entry");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__error", "bad")
+        .Add("__loose", "value"), "has the entry \"__error\" and the entry \"__loose\"");
     AssertMalformed(new Bundle().Add("__fn", "example.test").Add("other", 2),
         "is not an entry of a case file");
     AssertMalformed(new Bundle().Add("__fn", "example.test").Add("in/", 2),

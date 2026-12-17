@@ -86,4 +86,20 @@ void add(Writer& out, std::string_view name, const Eigen::DenseBase<Derived>& m)
   Eigen::Map<RowMatrix<T>>(data, m.rows(), m.cols()) = m.derived();
 }
 
+// Adds the vertex and face matrices of a mesh. `prefix` selects V/F or <prefix>.V/F.
+template <class Vertices, class Faces>
+void add_mesh(Writer& out,
+              const Eigen::DenseBase<Vertices>& vertices,
+              const Eigen::DenseBase<Faces>& faces,
+              std::string_view prefix = {}) {
+  static_assert(std::is_same_v<typename Vertices::Scalar, double>,
+                "gsp::add_mesh: vertices must have scalar type double");
+  static_assert(std::is_same_v<typename Faces::Scalar, int32_t>,
+                "gsp::add_mesh: faces must have scalar type int32_t");
+  const std::string vertex_name = prefix.empty() ? "V" : std::string(prefix) + ".V";
+  const std::string face_name = prefix.empty() ? "F" : std::string(prefix) + ".F";
+  add(out, vertex_name, vertices);
+  add(out, face_name, faces);
+}
+
 }  // namespace gsp

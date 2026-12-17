@@ -14,45 +14,77 @@ namespace Gsp;
 // the check passes. GspGenericTests runs the checks with the native library of the plugin.
 // A test of the checks gives a NativeAccess with its own functions.
 internal static class GenericChecks {
-  // Calls the function of each case file with the recorded input. A success case must give
-  // the recorded output (SPEC section 5 has the comparison rule). An error case must give
-  // an error whose message contains the recorded text. A malformed case file is a failure.
+  // Calls the function of each case file with the recorded input, three times. A success
+  // case must give the recorded output (SPEC section 5 has the comparison rule). An error
+  // case must give an error whose message contains the recorded text. A malformed case
+  // file is a failure.
+  //
+  // In the first pass, each call starts with empty caches. A recorded output that has a
+  // value from an earlier call fails here. The second pass and the third pass keep the
+  // caches as the calls leave them. The second pass uses file order, and the third pass
+  // uses the opposite order. A function whose result depends on an earlier call fails
+  // here. An example is a gsp::Cache whose key does not have each input that its value
+  // depends on.
   public static IReadOnlyList<string> Replay(string casesDir, NativeAccess native) {
     ArgumentNullException.ThrowIfNull(casesDir);
     ArgumentNullException.ThrowIfNull(native);
     var failures = new List<string>();
-    foreach (LoadedCase loaded in CaseFolder.Load(casesDir)) {
-      if (loaded.Case is not { } testCase) {
+    var caches = new CacheClearer(native);
+    IReadOnlyList<LoadedCase> cases = CaseFolder.Load(casesDir);
+    foreach (LoadedCase loaded in cases) {
+      if (loaded.Case is null) {
         failures.Add($"{loaded.RelativePath}: {loaded.Problem ?? "the case is malformed"}");
         continue;
       }
-
-      NativeResult result = Call(native, testCase.Function, testCase.Input.ToBytes());
-      if (testCase.Error is { } expectedError) {
-        if (result.Output is not null) {
-          failures.Add($"{loaded.RelativePath}: expected an error containing \"{expectedError}\", but the call returned a result");
-        } else if (result.Status == 2) {
-          failures.Add($"{loaded.RelativePath}: the call returned status 2 (UnknownFunction): {result.Message}");
-        } else if (result.Fault is not null) {
-          failures.Add($"{loaded.RelativePath}: {result.Fault}");
-        } else if (result.Status is < 1 or > 4) {
-          failures.Add($"{loaded.RelativePath}: expected status 1 to 4, but got {CaseText.Status(result.Status)}");
-        } else if (!(result.Message ?? "").Contains(expectedError, StringComparison.Ordinal)) {
-          failures.Add($"{loaded.RelativePath}: the error message does not contain \"{expectedError}\": {CaseText.Quote(result.Message ?? "")}");
-        }
-        continue;
-      }
-
-      if (result.Output is null) {
-        failures.Add($"{loaded.RelativePath}: expected status 0 and a result, but {result.Describe()}");
-        continue;
-      }
-      foreach (string difference in BundleComparer.Compare(
-                   testCase.Output!, result.Output, testCase.Rtol, testCase.Atol)) {
-        failures.Add($"{loaded.RelativePath}: {difference}");
-      }
+      caches.Clear();
+      ReplayOne(loaded, native, failures, loaded.RelativePath);
     }
+    caches.Clear();
+    foreach (LoadedCase loaded in cases) {
+      ReplayOne(loaded, native, failures,
+                $"{loaded.RelativePath}, second call (file order, caches not cleared)");
+    }
+    caches.Clear();
+    for (int i = cases.Count - 1; i >= 0; i--) {
+      ReplayOne(cases[i], native, failures,
+                $"{cases[i].RelativePath}, third call (opposite order, caches not cleared)");
+    }
+    caches.Report(failures);
     return failures;
+  }
+
+  // Calls the function of one valid case and adds a line for each difference. `label` names
+  // the case and the pass in each line.
+  private static void ReplayOne(LoadedCase loaded, NativeAccess native, List<string> failures,
+                                string label) {
+    if (loaded.Case is not { } testCase) {
+      return;
+    }
+
+    NativeResult result = Call(native, testCase.Function, testCase.Input.ToBytes());
+    if (testCase.Error is { } expectedError) {
+      if (result.Output is not null) {
+        failures.Add($"{label}: expected an error containing \"{expectedError}\", but the call returned a result");
+      } else if (result.Status == 2) {
+        failures.Add($"{label}: the call returned status 2 (UnknownFunction): {result.Message}");
+      } else if (result.Fault is not null) {
+        failures.Add($"{label}: {result.Fault}");
+      } else if (result.Status is < 1 or > 4) {
+        failures.Add($"{label}: expected status 1 to 4, but got {CaseText.Status(result.Status)}");
+      } else if (!(result.Message ?? "").Contains(expectedError, StringComparison.Ordinal)) {
+        failures.Add($"{label}: the error message does not contain \"{expectedError}\": {CaseText.Quote(result.Message ?? "")}");
+      }
+      return;
+    }
+
+    if (result.Output is null) {
+      failures.Add($"{label}: expected status 0 and a result, but {result.Describe()}");
+      return;
+    }
+    foreach (string difference in BundleComparer.Compare(
+                 testCase.Output!, result.Output, testCase.Rtol, testCase.Atol, testCase.Loose)) {
+      failures.Add($"{label}: {difference}");
+    }
   }
 
   // Each registered function must have one case file or more that expects a result. The
@@ -86,8 +118,12 @@ internal static class GenericChecks {
     return failures;
   }
 
-  // For each success case, the threads start together and call the function many times.
-  // Each output must be equal to the recorded output. A function with shared state fails.
+  // For each success case, one reference call runs first. Then the threads start together
+  // and call the function many times. Each output must be equal to the output of the
+  // reference call: all arrays and all values, with the tolerances of the case. The check
+  // does not use the recorded output, so "__loose" has no effect here. A function with
+  // shared state or with random numbers that have no seed fails. The caches are cleared
+  // before the threads start: the threads then also make each cached value at the same time.
   public static IReadOnlyList<string> ThreadsGiveTheSameOutput(
       string casesDir, NativeAccess native, int threadCount = 8, int callsPerThread = 25) {
     ArgumentNullException.ThrowIfNull(casesDir);
@@ -100,10 +136,18 @@ internal static class GenericChecks {
     }
 
     var failures = new List<string>();
+    var caches = new CacheClearer(native);
     foreach (LoadedCase loaded in CaseFolder.Load(casesDir)) {
-      if (loaded.Case is not { IsErrorCase: false, Output: { } expected } testCase) {
+      if (loaded.Case is not { IsErrorCase: false } testCase) {
         continue;
       }
+
+      NativeResult reference = Call(native, testCase.Function, testCase.Input.ToBytes());
+      if (reference.Output is not { } referenceOutput) {
+        failures.Add($"{loaded.RelativePath}: reference call failed: {reference.Describe()}");
+        continue;
+      }
+      caches.Clear();
 
       var results = new ConcurrentBag<(int Thread, int Call, NativeResult Result)>();
       using var barrier = new Barrier(threadCount);
@@ -124,7 +168,7 @@ internal static class GenericChecks {
       int differentCalls = 0;
       foreach (var item in results.OrderBy(static item => item.Thread).ThenBy(static item => item.Call)) {
         IReadOnlyList<string> differences = item.Result.Output is { } actual
-            ? BundleComparer.Compare(expected, actual, testCase.Rtol, testCase.Atol)
+            ? BundleComparer.Compare(referenceOutput, actual, testCase.Rtol, testCase.Atol)
             : new[] { item.Result.Describe() };
         if (differences.Count == 0) {
           continue;
@@ -139,6 +183,7 @@ internal static class GenericChecks {
         failures.Add($"{loaded.RelativePath}: {differentCalls} of {threadCount * callsPerThread} calls differed");
       }
     }
+    caches.Report(failures);
     return failures;
   }
 
@@ -201,6 +246,35 @@ internal static class GenericChecks {
     } catch (Exception error) {
       return NativeResult.Broken(
           NativeResult.NoStatus, $"the call raised {error.GetType().Name}: {error.Message}");
+    }
+  }
+
+  // Clears the caches of the native library for a check. If the clear fails, the check
+  // continues and gets one failure line: its calls did not start with empty caches.
+  private sealed class CacheClearer {
+    private readonly NativeAccess _native;
+    private string? _problem;
+
+    public CacheClearer(NativeAccess native) {
+      _native = native;
+    }
+
+    public void Clear() {
+      try {
+        _native.ClearCaches();
+      } catch (GspException error) when (error.Status == GspStatus.LibraryError) {
+        // No call can work without the native library.
+        throw;
+      } catch (Exception error) {
+        _problem ??= $"{error.GetType().Name}: {error.Message}";
+      }
+    }
+
+    public void Report(List<string> failures) {
+      if (_problem is not null) {
+        failures.Insert(0, "the caches of the native library were not cleared, because the call of " +
+                           $"\"gsp.clear_caches\" failed: {_problem}");
+      }
     }
   }
 }

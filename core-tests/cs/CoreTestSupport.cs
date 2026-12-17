@@ -2,6 +2,7 @@
 
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Xunit;
@@ -45,8 +46,8 @@ internal static class CoreTestSupport {
 
   public static void WriteSuccessCase(
       string casesDir, string function, string name, Bundle input, Bundle output,
-      double? rtol = null, double? atol = null) {
-    CaseFile.ForSuccess(function, input, output, rtol, atol)
+      double? rtol = null, double? atol = null, IReadOnlyList<string>? loose = null) {
+    CaseFile.ForSuccess(function, input, output, rtol, atol, loose)
         .Write(GspCase.CasePath(casesDir, function, name));
   }
 

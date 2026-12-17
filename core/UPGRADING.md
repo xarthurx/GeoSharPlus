@@ -15,7 +15,8 @@ the tag `v1.1.0`.
 | Version 1 | Version 2 |
 |-----------|-----------|
 | One `DllImport` pair for each function and platform | One exported function, `gsp_call`. C# calls a function by name. |
-| FlatBuffers schemas, `flatc` and generated code | Bundles: named numeric arrays. No schema compiler and no generated code. |
+| FlatBuffers schemas, `flatc` and generated code | Bundles: named numeric arrays. Each function declares its inputs and its outputs in its signature. No schema compiler and no generated code. |
+| A function validates its input, or it does not | The core validates each call against the signature: types, shapes, indices, finite values. |
 | `GeoSharPlusNET.dll`, `GeoSharPlusCPP.dll` and `Google.FlatBuffers.dll` in each plugin | The C# core is compiled into the plugin assembly. The native library has a name that the plugin selects. |
 | A function returns `bool`. It gives no message. | A call returns a status and a message. A C++ exception does not leave the library. |
 | C# releases native buffers with `Marshal.FreeCoTaskMem` | The native library releases its buffers. C# code does not see them. |
@@ -23,6 +24,7 @@ the tag `v1.1.0`.
 | `scripts/sync-upstream.ps1` | `python3 core/tools/gsp.py update` |
 | The core needs vcpkg, Eigen, libigl and FlatBuffers | The core has no dependency. The plugin adds its own dependencies. |
 | No test of the functions of a plugin | Case files replay each function on Windows and macOS. Generic tests check threads and bad input. |
+| No list of the native functions | The tool writes `INTERFACE.md` from the signatures. |
 
 ### Procedure: move a version 1 plugin to version 2
 
@@ -39,7 +41,9 @@ Do the work on a branch. Keep the version 1 folders until step 9.
    `native/`. Change the target name to the value of `GspNativeName`. Move the
    C++ sources of the plugin to `native/src/`. If the plugin uses vcpkg, move
    `vcpkg.json` to `native/` and remove `flatbuffers` from it.
-5. Convert each exported C++ function. Use the first table below.
+5. Convert each exported C++ function. Use the first table below. Declare
+   each input and each output in the signature. `core/AGENTS.md` has the table
+   of the declarations.
 6. Convert the C# code. Use the second table below. Delete the classes that
    contain `DllImport` declarations.
 7. Change the plugin project file:
@@ -50,7 +54,8 @@ Do the work on a branch. Keep the version 1 folders until step 9.
    - Remove the build steps and the scripts that copy the native library.
 8. Create the test project in `tests/` from `<gsp>/tests/`. Write a test for
    each function and record its case file. `core/AGENTS.md` gives the
-   procedure.
+   procedure. Then write the interface listing:
+   `python3 core/tools/gsp.py interface`
 9. Delete the version 1 folders and files: `GeoSharPlusCPP/`,
    `GeoSharPlusNET/`, `generated/`, `cppPrebuild/`,
    `scripts/sync-upstream.ps1` and `UPSTREAM_FILES.md`.
@@ -62,20 +67,23 @@ Do the work on a branch. Keep the version 1 folders until step 9.
 
 | Version 1 | Version 2 |
 |-----------|-----------|
-| `GSP_API bool GSP_CALL name(const uint8_t* inBuffer, int inSize, uint8_t** outBuffer, int* outSize)` | `GSP_FUNCTION("<plugin>.<name>", in, out)` |
-| `GS::deserializeMesh(buffer, size, mesh)` | `in.f64("V", 3)` and `in.i32("F", 3)`. Use `gsp::map` for a view or `gsp::to_eigen<Eigen::MatrixXd>` for a copy. |
-| `GS::deserializePointArray(...)` | `in.f64("P", 3)` |
-| `GS::deserializeNumberArray(...)` | `in.f64("values")` or `in.i32("indices")` |
-| `GS::deserializeNestedIntArray(...)` | `in.ragged_i32("lists")` |
-| An added parameter such as `double threshold` | `in.scalar<double>("threshold")` |
-| A parameter `const char* filename` | `in.str("path")` |
-| `GS::serializeMesh(mesh, *outBuffer, *outSize)` | `gsp::add(out, "V", V)` and `gsp::add(out, "F", F)` |
-| Two or more output buffers | Two or more named arrays in `out` |
+| `GSP_API bool GSP_CALL name(const uint8_t* inBuffer, int inSize, uint8_t** outBuffer, int* outSize)` | `GSP_FUNCTION("<plugin>.<name>", in, out, <parameters>)` |
+| `GS::deserializeMesh(buffer, size, mesh)` | Declare `gsp::input_mesh()`. Read with `gsp::read_mesh(in)`. Use `gsp::map(mesh.V)` for a view or `gsp::to_eigen<Eigen::MatrixXd>(mesh.V)` for a copy. |
+| `GS::deserializePointArray(...)` | Declare `gsp::input_points("P")`. Read with `in.f64("P", 3)`. |
+| `GS::deserializeNumberArray(...)` | Declare `gsp::input("values", gsp::f64).cols(1)`. Read with `in.f64("values")`. |
+| An array of vertex indices | Declare `gsp::input("indices", gsp::i32).cols(1).index_of("V")`. Read with `in.i32("indices")`. |
+| `GS::deserializeNestedIntArray(...)` | Declare `gsp::input_ragged("lists")`. Read with `in.ragged_i32("lists")`. |
+| An added parameter such as `double threshold` | Declare `gsp::input_scalar("threshold", gsp::f64)`. Read with `in.scalar<double>("threshold")`. |
+| A parameter `const char* filename` | Declare `gsp::input_string("path")`. Read with `in.str("path")`. |
+| `GS::serializeMesh(mesh, *outBuffer, *outSize)` | Declare `gsp::output_mesh()`. Write with `gsp::add_mesh(out, V, F)`. |
+| Two or more output buffers | Two or more declared outputs in `out` |
 | `return false;` | `throw gsp::Error("<what is wrong, with the values>")` |
+| A global cache and a handle that C# keeps | A `gsp::Cache` in the function. C# sends the inputs again in each call. |
+| Random numbers without a seed | Declare `gsp::input_scalar("seed", gsp::i64)`. Make a new generator from the seed in each call. |
 
-Version 1 functions did not validate the vertex indices of the faces. Add this
-validation to each function. The example `native/src/example_mesh.cpp` shows
-how.
+Version 1 functions did not validate the vertex indices of the faces. In
+version 2, `gsp::input_mesh()` and `index_of` make the core validate them
+before the function runs. The examples in `native/src/` show the declarations.
 
 #### C# changes
 
@@ -104,5 +112,13 @@ Examine each of these differences when you compare results with version 1.
   can remove vertices. `GetMesh` keeps each vertex and its index.
 - **Errors.** A version 1 function that failed returned `false`. A version 2
   function gives a message. Change the code that tested for `null` results.
+- **Values that are not finite.** The core rejects NaN and infinity in each
+  `f64` and `f32` input. Add `.any_value()` to the declaration of an input
+  that permits them.
+- **Inputs that are not declared.** The core rejects an input array that the
+  signature does not have. Send only the declared arrays.
+- **State between calls.** A version 2 function gives the same output for the
+  same input. A function that kept a handle or used random numbers without a
+  seed must change. The table of the C++ changes has the two replacements.
 - **Package content.** `gsp.py check-package` fails if the package contains an
   assembly that Rhino supplies, for example `Ed.Eto.dll`, or a version 1 file.

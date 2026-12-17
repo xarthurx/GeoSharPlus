@@ -12,25 +12,36 @@ namespace Gsp;
 internal sealed class NativeAccess {
   private readonly Func<string, byte[], (int Status, byte[] Output)> _callRaw;
   private readonly Func<IReadOnlyList<string>> _functions;
+  private readonly Action _clearCaches;
 
   // callRaw gets the function name and the bytes of the input bundle. It returns the status
   // and the output: the bytes of a bundle for the status 0, the bytes of a UTF-8 message for
-  // each other status. functions returns all registered function names.
+  // each other status. functions returns all registered function names. clearCaches removes
+  // each value that an earlier call left for a later call. A null clearCaches does nothing:
+  // it is correct for functions that keep no value.
   public NativeAccess(Func<string, byte[], (int Status, byte[] Output)> callRaw,
-                      Func<IReadOnlyList<string>> functions) {
+                      Func<IReadOnlyList<string>> functions,
+                      Action? clearCaches = null) {
     ArgumentNullException.ThrowIfNull(callRaw);
     ArgumentNullException.ThrowIfNull(functions);
     _callRaw = callRaw;
     _functions = functions;
+    _clearCaches = clearCaches ?? (static () => { });
   }
 
-  // The native library of the plugin: Native.CallRaw and Native.Functions.
+  // The native library of the plugin: Native.CallRaw, Native.Functions and the built-in
+  // function "gsp.clear_caches".
   public static NativeAccess Real { get; } = new(
       static (function, input) => {
         int status = Native.CallRaw(function, input, out byte[] output);
         return (status, output);
       },
-      static () => Native.Functions());
+      static () => Native.Functions(),
+      static () => Native.Call("gsp.clear_caches"));
+
+  // Removes each value from each gsp::Cache of the native library. The next call of each
+  // function then computes its result only from its input.
+  public void ClearCaches() => _clearCaches();
 
   public (int Status, byte[] Output) CallRaw(string function, byte[] input) =>
       _callRaw(function, input);

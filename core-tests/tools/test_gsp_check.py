@@ -30,14 +30,15 @@ class CheckTests(TempDirTest):
         output = self.dry_run()
         preset = "windows" if sys.platform == "win32" else "macos"
         platform = "win" if sys.platform == "win32" else "mac"
-        self.assertIn("step 1/7: core/ agrees with gsp.lock", output)
+        self.assertIn("step 1/8: core/ agrees with gsp.lock", output)
+        self.assertIn("step 5/8: interface listing is current", output)
         self.assertIn(f"cmake --preset {preset}", output)
         self.assertIn(f"ctest --preset {preset}", output)
         self.assertIn("dotnet test", output)
         self.assertIn("-c Release", output)
         self.assertIn(f"--require {platform} --native FooNative", output)
         self.assertNotIn("core tests", output)
-        self.assertIn("7 steps listed. No step ran.", output)
+        self.assertIn("8 steps listed. No step ran.", output)
 
     def test_upstream_repository_also_has_the_core_test_steps(self) -> None:
         make_core(self.tmp, "2.0.0")
@@ -54,7 +55,7 @@ class CheckTests(TempDirTest):
             "core tests, C#",
         ):
             self.assertIn(title, output)
-        self.assertIn("12 steps listed. No step ran.", output)
+        self.assertIn("13 steps listed. No step ran.", output)
 
     def test_directory_properties_select_other_folders(self) -> None:
         make_core(self.tmp, "2.0.0")
@@ -98,10 +99,47 @@ class CheckTests(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("modified: SPEC.md", result.stdout)
         self.assertIn(
-            "FAILED: step 1/7: core/ agrees with gsp.lock (exit code 1)", result.stdout
+            "FAILED: step 1/8: core/ agrees with gsp.lock (exit code 1)", result.stdout
         )
-        self.assertNotIn("step 2/7", result.stdout)
+        self.assertNotIn("step 2/8", result.stdout)
         self.assert_no_traceback(result)
+
+
+class RecordVariableTests(TempDirTest):
+    """A test run with GSP_RECORD_DIR skips the generic tests. check must not accept it."""
+
+    def test_the_record_variable_stops_the_check_before_the_first_step(self) -> None:
+        make_core(self.tmp, "2.0.0")
+        write_files(self.tmp, {"Directory.Build.props": PROPS})
+        record = {"GSP_RECORD_DIR": str(self.tmp / "cases")}
+        result = run_tool("check", "--root", self.tmp, env=record)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("GSP_RECORD_DIR is set", result.stderr)
+        self.assertNotIn("== step", result.stdout)
+        self.assert_no_traceback(result)
+
+    def test_a_dry_run_lists_the_steps_with_the_record_variable(self) -> None:
+        make_core(self.tmp, "2.0.0")
+        write_files(self.tmp, {"Directory.Build.props": PROPS})
+        record = {"GSP_RECORD_DIR": str(self.tmp / "cases")}
+        result = run_tool("check", "--dry-run", "--root", self.tmp, env=record)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("== step 1/", result.stdout)
+
+    def test_the_build_steps_use_all_processors(self) -> None:
+        make_core(self.tmp, "2.0.0")
+        write_files(
+            self.tmp,
+            {"Directory.Build.props": PROPS, "core-tests/cpp/CMakeLists.txt": b""},
+        )
+        result = run_tool("check", "--dry-run", "--root", self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build_lines = [
+            line for line in result.stdout.splitlines() if "cmake --build" in line
+        ]
+        self.assertEqual(len(build_lines), 2, result.stdout)
+        for line in build_lines:
+            self.assertTrue(line.endswith("--parallel"), line)
 
 
 class InterruptedCallTests(TempDirTest):

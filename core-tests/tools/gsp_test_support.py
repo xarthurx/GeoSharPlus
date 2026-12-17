@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -42,11 +43,24 @@ gsp = load_tool()
 
 
 def run_tool(
-    *arguments: object, cwd: Path | None = None, tool: Path = TOOL
+    *arguments: object,
+    cwd: Path | None = None,
+    tool: Path = TOOL,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the tool in a new process. Return the exit code and the output."""
+    """Run the tool in a new process. Return the exit code and the output.
+
+    The process does not get GSP_RECORD_DIR from the environment of the test run,
+    because the command check does not start with it. `env` adds variables.
+    """
     command = [sys.executable, str(tool), *(str(argument) for argument in arguments)]
-    return subprocess.run(command, capture_output=True, text=True, cwd=cwd, check=False)
+    environment = {
+        name: value for name, value in os.environ.items() if name != "GSP_RECORD_DIR"
+    }
+    environment.update(env or {})
+    return subprocess.run(
+        command, capture_output=True, text=True, cwd=cwd, check=False, env=environment
+    )
 
 
 def write_files(folder: Path, files: dict[str, bytes]) -> None:

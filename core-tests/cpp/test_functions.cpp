@@ -8,7 +8,13 @@
 // test.scale: a pure function for the status 0 tests and the thread test.
 //   in:  x f64, each shape. factor f64 scalar, optional. The default is 2.
 //   out: scaled f64 with the shape of x. sum f64 scalar. count i64 scalar. note string.
-GSP_FUNCTION("test.scale", in, out) {
+GSP_FUNCTION("test.scale", in, out,
+             gsp::input("x", gsp::f64).cols(3),
+             gsp::input_scalar("factor", gsp::f64).optional(),
+             gsp::output("scaled", gsp::f64).cols(3).rows_of("x"),
+             gsp::output_scalar("sum", gsp::f64),
+             gsp::output_scalar("count", gsp::i64),
+             gsp::output_string("note")) {
   const auto x = in.f64("x");
   const double factor = in.scalar_or<double>("factor", 2.0);
   double* scaled = out.alloc_f64("scaled", x.rows, x.cols);
@@ -23,11 +29,12 @@ GSP_FUNCTION("test.scale", in, out) {
 }
 
 // test.no_input reads nothing. It must work with a NULL input.
-GSP_FUNCTION("test.no_input", in, out) {
+GSP_FUNCTION("test.no_input", in, out, gsp::output_scalar("answer", gsp::i32)) {
   out.add_scalar("answer", int32_t{42});
 }
 
-GSP_FUNCTION("test.throw_error", in, out) {
+GSP_FUNCTION("test.throw_error", in, out,
+             gsp::input_scalar("value", gsp::i32).optional()) {
   const int32_t value = in.scalar_or<int32_t>("value", 7);
   throw gsp::Error("the value " + std::to_string(value) + " is not valid");
 }
@@ -49,7 +56,7 @@ GSP_FUNCTION("test.throw_bad_alloc", in, out) {
 }
 
 // A second array with the same name is a programming error.
-GSP_FUNCTION("test.add_twice", in, out) {
+GSP_FUNCTION("test.add_twice", in, out, gsp::output_scalar("a", gsp::f64)) {
   out.add_scalar("a", 1.0);
   out.add_scalar("a", 2.0);
 }

@@ -18,8 +18,12 @@ Bundle --ToBytes--> gsp_call(name, bytes) --> Reader -> function -> Writer
 Bundle <--Parse---  bytes, then gsp_free  <-- bytes
 ```
 
-The native library holds no mutable global state. A call does not depend on
-an earlier call. You can call `gsp_call` from many threads at the same time.
+The result of a call depends only on its input. It does not depend on an
+earlier call. A native function can keep a cache, but a cache must not change
+a result. You can call `gsp_call` from many threads at the same time.
+
+Each native function declares its inputs and its outputs (section 6). The
+dispatcher validates each call against this declaration.
 
 ## 2. C ABI
 
@@ -57,9 +61,15 @@ void gsp_free(uint8_t* buffer);            /* accepts NULL */
 - `FUNCTION_ERROR`: the function threw `gsp::Error`. The message is for the
   user of the plugin.
 - `UNKNOWN_FUNCTION`: no function has this name.
-- `BAD_INPUT`: the input bundle is malformed, or an array that the function
-  reads is missing or has the wrong type or shape.
-- `INTERNAL_ERROR`: all other exceptions, and a registry with a duplicate name.
+- `BAD_INPUT`: the input bundle is malformed, or it does not agree with the
+  signature of the function (section 6).
+- `INTERNAL_ERROR`: all other exceptions, a registry with a fault, and a
+  function that does not agree with its own signature (section 6).
+
+A registry has a fault if a function name is not valid, is reserved or is
+registered two times, or if a signature has a declaration fault (section 6).
+While the registry has a fault, each call returns `INTERNAL_ERROR` with a
+message that names all faults.
 
 ### Function names
 
@@ -73,6 +83,15 @@ A function name matches `[a-z0-9_]+(\.[a-z0-9_]+)+`, for example
 | `gsp.list` | none  | `names`: string. All function names, sorted, joined with `\n`. Built-ins are included. |
 | `gsp.info` | none  | `core_version`: string. `abi`: i32 scalar. `bundle_format`: i32 scalar. |
 | `gsp.echo` | any   | The input bundle, entry for entry. |
+| `gsp.describe` | none | `json`: string. The signatures of all functions (section 6). |
+| `gsp.clear_caches` | none | `caches`: i32 scalar. The number of caches of the library. The call removes each value from each cache. |
+
+The built-in functions have no signature. `gsp.list`, `gsp.info`,
+`gsp.describe` and `gsp.clear_caches` do not read their input.
+
+After `gsp.clear_caches`, the next call of each function computes its result
+only from its input. Tests use it to find a result that depends on an earlier
+call.
 
 ## 3. Bundle format
 
@@ -164,6 +183,7 @@ A case file records one call. It is a bundle with the extension `.gspb`.
 | `__error`     | String, optional. The call must fail, and the message must contain this text. Then there are no `out/` entries. |
 | `__rtol`      | `f64` scalar, optional. Default 1e-9.                      |
 | `__atol`      | `f64` scalar, optional. Default 1e-12.                     |
+| `__loose`     | String, optional. Names of output arrays, with `\n` between the names. |
 
 A replay calls the function with the `in/` entries and compares the result
 with the `out/` entries:
@@ -176,5 +196,127 @@ with the `out/` entries:
   - The two values are the same infinity.
 - A finite value is not equal to an infinity or to NaN, with each tolerance.
 - All other values must be exactly equal.
+- For an output array whose name is in `__loose`, only the name, the dtype and
+  the column count must be equal. The values and the row count can be
+  different. Use `__loose` only for an output that is different on a second
+  platform for a reason that you cannot remove, for example random numbers
+  from a library. Each name in `__loose` is the name of an `out/` entry. An
+  array whose name contains a line break cannot be in `__loose`.
 
 A case file is at `tests/cases/<function name>/<case name>.gspb`.
+
+## 6. Function signatures
+
+Each native function declares its inputs and its outputs. This declaration is
+the signature of the function. A function without declared parameters accepts
+no input array and returns no output array.
+
+### Parameters
+
+A parameter is one input or one output. It has a kind.
+
+| Kind   | Arrays in the bundle                          | Fixed properties |
+|--------|-----------------------------------------------|------------------|
+| array  | `<name>`                                      | A dtype. A set of 1 to 4 permitted column counts, or each column count. |
+| scalar | `<name>`                                      | A dtype. 1 row and 1 column. |
+| string | `<name>`                                      | `u8`. 1 column. |
+| ragged | `<name>.values` and `<name>.offsets`          | `i32`. 1 column. The offsets start with 0, do not decrease, and end with the value count. |
+| mesh   | `V` and `F`, or `<prefix>.V` and `<prefix>.F` | `V`: `f64`, 3 columns. `F`: `i32`, with 3 or 4 columns, or with 3 columns only. Each value of `F` is a row index of `V`. |
+
+A parameter can have these properties.
+
+| Property   | Applies to | Meaning |
+|------------|------------|---------|
+| optional   | each kind  | The arrays of the parameter can be absent. If the parameter has two arrays, the two are present or the two are absent. |
+| rows       | array      | The array has exactly this row count. |
+| `rows_of`  | array      | The array has the row count of a second array. |
+| `index_of` | array with the dtype `i32` or `i64` | Each value `v` is a row index of a second array: `0 <= v < rows`. |
+| finite     | array and scalar with the dtype `f64` or `f32`, and the `V` of a mesh | Each value is finite: it is not NaN and not an infinity. This property is on if the declaration does not remove it. |
+
+The second array of `rows_of` and `index_of` is a required array of the same
+function, and it is not the array of the parameter itself. For an input, the
+name refers to an input array. For an output, the name refers to an input
+array if the function has an input array with this name. If not, it refers to
+an output array.
+
+### Validation of a call
+
+Before the function runs, the dispatcher examines the input bundle. A problem
+gives the status `BAD_INPUT`.
+
+1. Each array of the bundle belongs to a declared input.
+2. Each required input is present.
+3. Each input that is present has the dtype, the shape and the properties of
+   its declaration.
+
+The dispatcher reports the first problem that it finds. It applies rule 1 to
+the arrays in entry order. Then it applies rules 2 and 3 to the inputs in
+declaration order. The message names the function, the array and the problem.
+For a value that is not permitted, the message gives the value, its row and
+its column.
+
+After the function returns, the dispatcher examines the output bundle with
+the same three rules and the declared outputs. A problem gives the status
+`INTERNAL_ERROR`, because the function did not obey its signature.
+
+While the function runs, these events also give `INTERNAL_ERROR`:
+
+- A read of an input fails. The input passed the validation, so the function
+  and its signature disagree.
+- The function asks if an array is present, and no declared input has an
+  array with this name. The question uses the name of an array: `label` for a
+  string, `groups.values` for a ragged parameter, `V` or `<prefix>.V` for a
+  mesh.
+
+### Declaration faults
+
+A signature with one of these faults is a registry fault (section 2).
+
+- Two inputs of one function, or two outputs of one function, have an array
+  with the same name.
+- An array name is empty, has more than 255 bytes, starts with `__`, or is
+  not valid UTF-8.
+- A parameter that is not a mesh has an empty name.
+- A property is on a parameter to which it does not apply.
+- A set of column counts has no value, has more than 4 values, or contains 0.
+- `rows_of` or `index_of` does not name a second array as specified above.
+
+### `gsp.describe`
+
+The output has one string with the name `json`. It is a JSON document in
+UTF-8.
+
+```json
+{
+  "core_version": "2.0.0",
+  "functions": [
+    {
+      "name": "example.vertex_normals",
+      "inputs": [
+        {"name": "", "kind": "mesh", "dtype": null, "cols": [3], "rows": null,
+         "rows_of": null, "index_of": null, "optional": false, "finite": true}
+      ],
+      "outputs": [
+        {"name": "N", "kind": "array", "dtype": "f64", "cols": [3], "rows": null,
+         "rows_of": "V", "index_of": null, "optional": false, "finite": true}
+      ]
+    }
+  ]
+}
+```
+
+- `functions` has each function that is not built in, sorted by name.
+- `inputs` and `outputs` have the parameters in declaration order.
+- Each parameter has the nine members of the example, in this sequence.
+
+| Member     | Value |
+|------------|-------|
+| `name`     | String. The array name. For a mesh, the prefix. An empty prefix gives the arrays `V` and `F`. |
+| `kind`     | `"array"`, `"scalar"`, `"string"`, `"ragged"` or `"mesh"`. |
+| `dtype`    | `"f64"`, `"i32"`, `"u8"`, `"i64"` or `"f32"`. `"u8"` for a string. `"i32"` for a ragged parameter. `null` for a mesh. |
+| `cols`     | Array of integers: the permitted column counts. An empty array permits each column count. For a mesh, the permitted column counts of `F`. `[1]` for a scalar, a string and a ragged parameter. |
+| `rows`     | Integer or `null`. `1` for a scalar. |
+| `rows_of`  | String or `null`. |
+| `index_of` | String or `null`. |
+| `optional` | Boolean. |
+| `finite`   | Boolean. `false` if the property does not apply. |

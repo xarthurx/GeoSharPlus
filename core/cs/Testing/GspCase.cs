@@ -40,11 +40,12 @@ internal static class GspCase {
   }
 
   // Calls the function and returns its output. In record mode, the call also writes the case
-  // file "<GSP_RECORD_DIR>/<function>/<caseName>.gspb". The optional tolerances are for the
-  // replay of the case file. The defaults are rtol 1e-9 and atol 1e-12.
+  // file "<GSP_RECORD_DIR>/<function>/<caseName>.gspb". The default tolerances are rtol 1e-9
+  // and atol 1e-12. `loose` names outputs whose values and row counts can differ across platforms.
   public static Bundle Call(string function, string caseName, Bundle input,
-                            double? rtol = null, double? atol = null) =>
-      Call(RecordDir, function, caseName, input, rtol, atol);
+                            double? rtol = null, double? atol = null,
+                            IReadOnlyList<string>? loose = null) =>
+      Call(RecordDir, function, caseName, input, rtol, atol, loose);
 
   // Calls the function and expects an error whose message contains messagePart. Fails the
   // test if the call gives a result or a different message. Returns the exception. In record
@@ -56,14 +57,15 @@ internal static class GspCase {
   // The same as Call, but the record folder is a parameter. A null or empty recordDir means
   // that the call does not record.
   internal static Bundle Call(string? recordDir, string function, string caseName, Bundle input,
-                              double? rtol = null, double? atol = null) {
+                              double? rtol = null, double? atol = null,
+                              IReadOnlyList<string>? loose = null) {
     CheckArguments(function, caseName, input);
     CaseFile.CheckTolerance(rtol, nameof(rtol));
     CaseFile.CheckTolerance(atol, nameof(atol));
     Bundle output = Native.Call(function, input);
     if (!string.IsNullOrEmpty(recordDir)) {
       Record(recordDir, function, caseName,
-             CaseFile.ForSuccess(function, input, output, rtol, atol));
+             CaseFile.ForSuccess(function, input, output, rtol, atol, loose));
     }
     return output;
   }

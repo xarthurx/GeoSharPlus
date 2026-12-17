@@ -183,9 +183,9 @@ public class SmokeTests {
   public void FaceIndexOutOfRangeGivesTheNativeMessage() {
     GspException error =
         Assert.Throws<GspException>(() => Native.Call("example.mesh_centroid", UnitSquare(4)));
-    Assert.Equal(GspStatus.FunctionError, error.Status);
+    Assert.Equal(GspStatus.BadInput, error.Status);
     Assert.Equal("example.mesh_centroid", error.Function);
-    Assert.Equal("example.mesh_centroid: face 0 has the vertex index 4, but the mesh has 4 vertices",
+    Assert.Equal("example.mesh_centroid: input \"F\" has the index 4 at row 0, column 3, but \"V\" has 4 rows",
                  error.Message);
   }
 

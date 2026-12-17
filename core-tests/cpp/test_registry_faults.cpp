@@ -8,7 +8,7 @@
 #include "support.h"
 
 // A valid function. It must not run in this executable.
-GSP_FUNCTION("test.valid", in, out) {
+GSP_FUNCTION("test.valid", in, out, gsp::output_scalar("answer", gsp::i32)) {
   out.add_scalar("answer", int32_t{1});
 }
 
@@ -18,6 +18,7 @@ GSP_FUNCTION("test.twice", in, out) {}
 
 // Names that do not match [a-z0-9_]+(\.[a-z0-9_]+)+.
 GSP_FUNCTION("Bad Name", in, out) {}
+GSP_FUNCTION("Bad Signature Name", in, out, gsp::input("", gsp::f64)) {}
 GSP_FUNCTION("nodot", in, out) {}
 GSP_FUNCTION("test.Upper", in, out) {}
 GSP_FUNCTION("test.", in, out) {}
@@ -37,6 +38,8 @@ TEST_CASE("registry_faults.each_call_is_an_internal_error") {
   const char* faults[] = {
       "the function name \"test.twice\" is registered two times",
       "the function name \"Bad Name\" is not valid",
+      "the function name \"Bad Signature Name\" is not valid",
+      "function \"Bad Signature Name\" has a declaration fault: array name is empty, too long, or starts with __",
       "the function name \"nodot\" is not valid",
       "the function name \"test.Upper\" is not valid",
       "the function name \"test.\" is not valid",

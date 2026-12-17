@@ -233,15 +233,26 @@ TEST_CASE("reader.ragged_errors") {
     CHECK_THROWS(reader.ragged_i32("r"), gsp::BadInput, text);
   };
   rejected({1, 2, 3}, {}, "input \"r.offsets\" must have one value or more");
-  rejected({1, 2, 3}, {1, 3}, "must start with 0, but it starts with 1");
-  rejected({1, 2, 3}, {-1, 3}, "must start with 0, but it starts with -1");
-  rejected({1, 2, 3}, {0, 2, 1, 3}, "must not decrease, but value 2 is 1 and the value before it is 2");
-  rejected({1, 2, 3}, {0, 2, -5, 3}, "must not decrease, but value 2 is -5");
-  rejected({1, 2, 3}, {0, 2}, "must end with the value count of \"r.values\" (3), but it ends with 2");
-  rejected({1, 2, 3}, {0, 4}, "but it ends with 4");
-  rejected({1, 2, 3}, {0}, "but it ends with 0");
-  rejected({}, {0, 1}, "must end with the value count of \"r.values\" (0), but it ends with 1");
-  rejected({1}, {0, 2147483647}, "but it ends with 2147483647");
+  rejected({1, 2, 3}, {1, 3},
+           "must start with 0, but it has the value 1 at row 0, column 0");
+  rejected({1, 2, 3}, {-1, 3},
+           "must start with 0, but it has the value -1 at row 0, column 0");
+  rejected({1, 2, 3}, {0, 2, 1, 3},
+           "must not decrease, but it has the value 1 at row 2, column 0, which is less than "
+           "the previous value 2 at row 1, column 0");
+  rejected({1, 2, 3}, {0, 2, -5, 3},
+           "must not decrease, but it has the value -5 at row 2, column 0, which is less than "
+           "the previous value 2 at row 1, column 0");
+  rejected({1, 2, 3}, {0, 2},
+           "must end with the value count of \"r.values\" (3), but it ends with the value 2 at "
+           "row 1, column 0");
+  rejected({1, 2, 3}, {0, 4}, "but it ends with the value 4 at row 1, column 0");
+  rejected({1, 2, 3}, {0}, "but it ends with the value 0 at row 0, column 0");
+  rejected({}, {0, 1},
+           "must end with the value count of \"r.values\" (0), but it ends with the value 1 at "
+           "row 1, column 0");
+  rejected({1}, {0, 2147483647},
+           "but it ends with the value 2147483647 at row 1, column 0");
 
   // Valid lists.
   const Bytes bundle = ragged_bundle({1, 2, 3}, {0, 0, 3, 3});

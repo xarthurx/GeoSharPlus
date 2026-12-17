@@ -55,12 +55,15 @@ unset(_gsp_artifacts)
 
 # gsp_add_core(<target>)
 #
-# Adds the core to a target: gsp.cpp, the include folder, C++20, the warnings and the
-# version definition. gsp_add_native calls this function. Call it directly for a test
-# executable that contains native functions.
+# Adds the core to a target: its C++ sources, the include folder, C++20, the warnings and
+# the version definition. gsp_add_native calls this function. Call it directly for tests.
 function(gsp_add_core target)
-  # gsp.cpp is a source of the target. A static library would lose the registrars.
-  target_sources(${target} PRIVATE "${GSP_CORE_DIR}/cpp/src/gsp.cpp")
+  target_sources(${target} PRIVATE
+    "${GSP_CORE_DIR}/cpp/src/bundle.cpp"
+    "${GSP_CORE_DIR}/cpp/src/cache.cpp"
+    "${GSP_CORE_DIR}/cpp/src/gsp.cpp"
+    "${GSP_CORE_DIR}/cpp/src/signature.cpp"
+    "${GSP_CORE_DIR}/cpp/src/validation.cpp")
   target_include_directories(${target} PRIVATE "${GSP_CORE_DIR}/cpp/include")
   target_compile_definitions(${target} PRIVATE "GSP_CORE_VERSION=\"${GSP_CORE_VERSION}\"")
   set_target_properties(${target} PROPERTIES

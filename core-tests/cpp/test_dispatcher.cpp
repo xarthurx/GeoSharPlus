@@ -81,8 +81,9 @@ TEST_CASE("dispatcher.function_error_is_status_1") {
 
   // A second array with the same name is a programming error in the function.
   const support::Result twice = support::call("test.add_twice");
-  CHECK_EQ(twice.status, 1);
-  CHECK_EQ(twice.text(), "test.add_twice: output \"a\" was added two times. "
+  CHECK_EQ(twice.status, 4);
+  CHECK_EQ(twice.text(), "test.add_twice: the function broke its signature: "
+                         "output \"a\" was added two times. "
                          "This is a programming error in the function.");
 }
 
@@ -102,8 +103,9 @@ TEST_CASE("dispatcher.bad_input_is_status_3") {
 
   // The function throws gsp::BadInput.
   const support::Result thrown = support::call("test.throw_bad_input");
-  CHECK_EQ(thrown.status, 3);
-  CHECK_EQ(thrown.text(), "test.throw_bad_input: the test function rejects the input");
+  CHECK_EQ(thrown.status, 4);
+  CHECK_EQ(thrown.text(), "test.throw_bad_input: the function and its signature disagree: "
+                          "the test function rejects the input");
 
   // The bundle is malformed. The function does not run.
   Bytes bundle = scale_input(1, 1.0);
@@ -165,8 +167,8 @@ TEST_CASE("dispatcher.message_is_valid_utf8") {
   writer.add_scalar("cut\xF0\x9F", 3.0);
   const support::Result missing = support::call("test.scale", writer.to_bytes());
   CHECK_EQ(missing.status, 3);
-  CHECK_EQ(missing.text(), "test.scale: input \"x\" is missing (the input has "
-                           "\"ok\xF0\x9F\x8C\x8D\", \"bad??\", \"cut??\")");
+  CHECK_EQ(missing.text(), "test.scale: input \"ok\xF0\x9F\x8C\x8D\" is not an input of this function "
+                           "(its inputs are \"x\", \"factor\")");
 }
 
 TEST_CASE("dispatcher.null_arguments") {
@@ -227,6 +229,8 @@ TEST_CASE("dispatcher.gsp_list") {
   const std::vector<std::string> expected = {
       "0.9",
       "a.b",
+      "gsp.clear_caches",
+      "gsp.describe",
       "gsp.echo",
       "gsp.info",
       "gsp.list",
@@ -245,9 +249,10 @@ TEST_CASE("dispatcher.gsp_list") {
   CHECK(names == expected);
   CHECK(std::is_sorted(names.begin(), names.end()));
 
-  // The input is not used, but a malformed input is an error.
   CHECK(support::call("gsp.list", scale_input(1, 1.0)).bytes == result.bytes);
-  CHECK_EQ(support::call("gsp.list", Bytes(16, 0)).status, 3);
+  CHECK_EQ(support::call("gsp.list", Bytes(16, 0)).status, 0);
+  CHECK_EQ(support::call("gsp.info", Bytes(16, 0)).status, 0);
+  CHECK_EQ(support::call("gsp.describe", Bytes(16, 0)).status, 0);
 }
 
 TEST_CASE("dispatcher.gsp_info") {

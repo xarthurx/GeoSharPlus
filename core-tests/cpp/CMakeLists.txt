@@ -61,4 +61,21 @@ gsp_add_test_executable(gsp_eigen_tests test_eigen.cpp)
 target_link_libraries(gsp_eigen_tests PRIVATE Eigen3::Eigen)
 add_test(NAME core.eigen COMMAND gsp_eigen_tests)
 
+gsp_add_test_executable(gsp_signature_tests test_signature.cpp)
+add_test(NAME core.signature COMMAND gsp_signature_tests)
+
+gsp_add_test_executable(gsp_describe_tests test_describe.cpp)
+add_test(NAME core.describe COMMAND gsp_describe_tests)
+
+gsp_add_test_executable(gsp_cache_tests test_cache.cpp)
+target_link_libraries(gsp_cache_tests PRIVATE Threads::Threads)
+add_test(NAME core.cache COMMAND gsp_cache_tests)
+
+foreach(fault RANGE 0 31)
+  set(target "gsp_signature_fault_${fault}")
+  gsp_add_test_executable(${target} test_signature_fault.cpp)
+  target_compile_definitions(${target} PRIVATE "GSP_SIGNATURE_FAULT=${fault}")
+  add_test(NAME "core.signature_fault_${fault}" COMMAND ${target})
+endforeach()
+
 set_tests_properties(core.fuzz core.threads PROPERTIES TIMEOUT 600)

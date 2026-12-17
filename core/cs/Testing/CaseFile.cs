@@ -1,6 +1,7 @@
 #nullable enable
 // GeoSharPlus core: the case file. core/SPEC.md section 5 is the contract for this file.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using static System.FormattableString;
@@ -18,6 +19,7 @@ internal sealed class CaseFile {
   private const string ErrorEntry = "__error";
   private const string RtolEntry = "__rtol";
   private const string AtolEntry = "__atol";
+  private const string LooseEntry = "__loose";
   private const string InputPrefix = "in/";
   private const string OutputPrefix = "out/";
   private const int MaxNameBytes = 255;
@@ -27,7 +29,7 @@ internal sealed class CaseFile {
   private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
   private CaseFile(string function, Bundle input, Bundle? output, string? error,
-                   double? rtol, double? atol) {
+                   double? rtol, double? atol, string[]? loose) {
     Function = function;
     Input = input;
     Output = output;
@@ -36,6 +38,7 @@ internal sealed class CaseFile {
     Atol = atol ?? DefaultAtol;
     HasExplicitRtol = rtol.HasValue;
     HasExplicitAtol = atol.HasValue;
+    Loose = loose is null ? null : Array.AsReadOnly(loose);
   }
 
   public string Function { get; }
@@ -58,17 +61,24 @@ internal sealed class CaseFile {
 
   public bool HasExplicitAtol { get; }
 
+  public IReadOnlyList<string>? Loose { get; }
+
   public bool IsErrorCase => Error is not null;
 
   // Creates a case that expects an output bundle. A null tolerance means the default.
   public static CaseFile ForSuccess(string function, Bundle input, Bundle output,
-                                    double? rtol = null, double? atol = null) {
+                                    double? rtol = null, double? atol = null,
+                                    IReadOnlyList<string>? loose = null) {
     CheckFunctionAndInput(function, input);
     ArgumentNullException.ThrowIfNull(output);
     CheckNames(output, OutputPrefix, nameof(output));
     CheckTolerance(rtol, nameof(rtol));
     CheckTolerance(atol, nameof(atol));
-    return new CaseFile(function, input, output, null, rtol, atol);
+    string[]? copiedLoose = loose is null ? null : CopyLoose(loose);
+    if (LooseProblem(output, copiedLoose) is { } problem) {
+      throw new ArgumentException(problem, nameof(loose));
+    }
+    return new CaseFile(function, input, output, null, rtol, atol, copiedLoose);
   }
 
   // Creates a case that expects an error. The error message must contain the text `error`.
@@ -80,7 +90,7 @@ internal sealed class CaseFile {
           "The error text is empty. Give a part of the error message that the case expects.",
           nameof(error));
     }
-    return new CaseFile(function, input, null, error, null, null);
+    return new CaseFile(function, input, null, error, null, null, null);
   }
 
   // Returns true if the name matches [a-z0-9_]+(\.[a-z0-9_]+)+ (SPEC section 2).
@@ -127,6 +137,9 @@ internal sealed class CaseFile {
     if (HasExplicitAtol) {
       bundle.Add(AtolEntry, Atol);
     }
+    if (Loose is { } loose) {
+      bundle.Add(LooseEntry, string.Join("\n", loose));
+    }
     return bundle;
   }
 
@@ -143,6 +156,8 @@ internal sealed class CaseFile {
     string? error = null;
     double? rtol = null;
     double? atol = null;
+    string[]? loose = null;
+    bool hasLoose = false;
     var input = new Bundle();
     var output = new Bundle();
     foreach (BundleEntry entry in bundle.Entries) {
@@ -167,21 +182,36 @@ internal sealed class CaseFile {
         case AtolEntry:
           atol = ReadTolerance(entry);
           break;
+        case LooseEntry: {
+            string text = ReadString(entry);
+            loose = text.Length == 0 ? Array.Empty<string>() : text.Split('\n');
+            hasLoose = true;
+            break;
+          }
         default:
           if (!TryCopy(entry, InputPrefix, input) && !TryCopy(entry, OutputPrefix, output)) {
             throw Malformed(
                 $"the entry {CaseText.Quote(entry.Name)} is not an entry of a case file. " +
                 "A case file has only the entries \"__fn\", \"in/<name>\", \"out/<name>\", " +
-                "\"__error\", \"__rtol\" and \"__atol\"");
+                "\"__error\", \"__rtol\", \"__atol\" and \"__loose\"");
           }
           break;
       }
+    }
+    if (error is not null && hasLoose) {
+      throw Malformed("the case has the entry \"__error\" and the entry \"__loose\". " +
+                      "A case that expects an error has no \"__loose\" entry");
     }
     if (error is not null && output.Count > 0) {
       throw Malformed(Invariant($"the case has the entry \"__error\" and {output.Count} ") +
                       "\"out/\" entries. A case that expects an error has no \"out/\" entries");
     }
-    return new CaseFile(function, input, error is null ? output : null, error, rtol, atol);
+    if (loose is not null) {
+      if (LooseProblem(output, loose) is { } problem) {
+        throw Malformed(problem);
+      }
+    }
+    return new CaseFile(function, input, error is null ? output : null, error, rtol, atol, loose);
   }
 
   // Reads a case file. Throws GspException (BadInput) if the file is not a valid case.
@@ -269,6 +299,31 @@ internal sealed class CaseFile {
     }
     target.AddEntry(entry.Name[prefix.Length..], entry.DType, entry.Data, entry.Rows, entry.Cols);
     return true;
+  }
+
+  private static string[] CopyLoose(IReadOnlyList<string> loose) {
+    var copy = new string[loose.Count];
+    for (int i = 0; i < loose.Count; i++) {
+      copy[i] = loose[i];
+    }
+    return copy;
+  }
+
+  private static string? LooseProblem(Bundle output, IReadOnlyList<string>? loose) {
+    if (loose is null) {
+      return null;
+    }
+    for (int i = 0; i < loose.Count; i++) {
+      string? name = loose[i];
+      if (name is null || !output.Has(name)) {
+        return $"the loose name {CaseText.Quote(name ?? "")} is not an \"out/\" entry";
+      }
+      if (name.IndexOf('\n') >= 0) {
+        return $"the loose name {CaseText.Quote(name)} has a line break, so it cannot be " +
+               "one name in the \"__loose\" entry";
+      }
+    }
+    return null;
   }
 
   private static void CheckFunctionAndInput(string function, Bundle input) {

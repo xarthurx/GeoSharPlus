@@ -1,0 +1,531 @@
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+
+#include "check.h"
+#include "gsp/gsp.h"
+#include "support.h"
+
+using support::Bytes;
+
+GSP_FUNCTION("test.sig_undeclared", in, out,
+             gsp::input_points("V"),
+             gsp::input("F", gsp::i32).cols(3, 4),
+             gsp::input_string("label")) {}
+
+GSP_FUNCTION("test.sig_missing", in, out,
+             gsp::input_points("V"),
+             gsp::input("F", gsp::i32).cols(3, 4)) {}
+
+GSP_FUNCTION("test.sig_dtype", in, out, gsp::input_points("V")) {}
+GSP_FUNCTION("test.sig_cols", in, out, gsp::input("F", gsp::i32).cols(3, 4)) {}
+GSP_FUNCTION("test.sig_rows", in, out, gsp::input("M", gsp::f64).shape(4, 4)) {}
+GSP_FUNCTION("test.sig_rows_of", in, out,
+             gsp::input_points("V"),
+             gsp::input("S", gsp::f32).cols(1).rows_of("V")) {}
+GSP_FUNCTION("test.sig_index", in, out,
+             gsp::input_points("V"),
+             gsp::input("I", gsp::i64).cols(1).index_of("V")) {}
+GSP_FUNCTION("test.sig_finite", in, out, gsp::input_points("V")) {}
+GSP_FUNCTION("test.sig_ragged", in, out, gsp::input_ragged("groups")) {}
+GSP_FUNCTION("test.sig_mesh", in, out, gsp::input_mesh()) {}
+GSP_FUNCTION("test.mesh_roundtrip", in, out, gsp::input_mesh(), gsp::output_mesh()) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  gsp::add_mesh(out, mesh);
+}
+GSP_FUNCTION("test.raw_mesh_reader", in, out,
+             gsp::input_points("V"),
+             gsp::input("F", gsp::i32).cols(3),
+             gsp::output_mesh()) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  gsp::add_mesh(out, mesh);
+}
+GSP_FUNCTION("test.raw_ragged_reader", in, out,
+             gsp::input("groups.values", gsp::i32).cols(1),
+             gsp::input("groups.offsets", gsp::i32).cols(1),
+             gsp::output_ragged("copy")) {
+  out.add_ragged_i32("copy", in.ragged_i32("groups"));
+}
+
+GSP_FUNCTION("test.sig_entry_order", in, out,
+             gsp::input("A", gsp::f64),
+             gsp::input("B", gsp::f64)) {}
+GSP_FUNCTION("test.sig_parameter_order", in, out,
+             gsp::input("A", gsp::f64),
+             gsp::input("B", gsp::f64)) {}
+
+GSP_FUNCTION("test.sig_optional", in, out,
+             gsp::input("maybe", gsp::i32).cols(1).optional(),
+             gsp::input_ragged("groups").optional()) {}
+
+GSP_FUNCTION("test.sig_read_wrong_type", in, out,
+             gsp::input("A", gsp::f64),
+             gsp::output_scalar("answer", gsp::i32)) {
+  (void)in.i32("A");
+  out.add_scalar("answer", int32_t{1});
+}
+
+GSP_FUNCTION("test.sig_has_undeclared", in, out,
+             gsp::input_points("V"),
+             gsp::input("F", gsp::i32).cols(3, 4),
+             gsp::input_string("label")) {
+  (void)in.has("Label");
+}
+GSP_FUNCTION("test.sig_has_ragged_logical_name", in, out, gsp::input_ragged("groups")) {
+  (void)in.has("groups");
+}
+
+GSP_FUNCTION("test.out_undeclared", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("extra", int32_t{1});
+}
+GSP_FUNCTION("test.out_missing", in, out, gsp::output_scalar("answer", gsp::i32)) {}
+GSP_FUNCTION("test.out_dtype", in, out, gsp::output_scalar("answer", gsp::f64)) {
+  out.add_scalar("answer", int32_t{1});
+}
+GSP_FUNCTION("test.out_cols", in, out, gsp::output("M", gsp::f64).cols(3)) {
+  const double values[4] = {1, 2, 3, 4};
+  out.add_f64("M", values, 2, 2);
+}
+GSP_FUNCTION("test.out_rows", in, out, gsp::output("M", gsp::f64).shape(4, 3)) {
+  const double values[9] = {};
+  out.add_f64("M", values, 3, 3);
+}
+GSP_FUNCTION("test.out_rows_of", in, out,
+             gsp::input_points("V"),
+             gsp::output("S", gsp::f64).cols(1).rows_of("V")) {
+  const double values[5] = {};
+  out.add_f64("S", values, 5, 1);
+}
+GSP_FUNCTION("test.out_index", in, out,
+             gsp::input_points("V"),
+             gsp::output("I", gsp::i32).cols(1).index_of("V")) {
+  const int32_t values[2] = {0, 99};
+  out.add_i32("I", values, 2, 1);
+}
+GSP_FUNCTION("test.out_finite", in, out, gsp::output_points("P")) {
+  const double values[3] = {1, std::numeric_limits<double>::infinity(), 3};
+  out.add_f64("P", values, 1, 3);
+}
+GSP_FUNCTION("test.out_ragged", in, out, gsp::output_ragged("groups")) {
+  out.add_i32("groups.values", nullptr, 0, 1);
+}
+GSP_FUNCTION("test.out_ragged_start", in, out, gsp::output_ragged("groups")) {
+  const int32_t values[2] = {1, 2};
+  const int32_t offsets[2] = {1, 2};
+  out.add_i32("groups.values", values, 2, 1);
+  out.add_i32("groups.offsets", offsets, 2, 1);
+}
+GSP_FUNCTION("test.out_ragged_decrease", in, out, gsp::output_ragged("groups")) {
+  const int32_t values[2] = {1, 2};
+  const int32_t offsets[3] = {0, 2, 1};
+  out.add_i32("groups.values", values, 2, 1);
+  out.add_i32("groups.offsets", offsets, 3, 1);
+}
+GSP_FUNCTION("test.out_ragged_end", in, out, gsp::output_ragged("groups")) {
+  const int32_t values[2] = {1, 2};
+  const int32_t offsets[2] = {0, 1};
+  out.add_i32("groups.values", values, 2, 1);
+  out.add_i32("groups.offsets", offsets, 2, 1);
+}
+GSP_FUNCTION("test.out_mesh_index", in, out, gsp::output_mesh()) {
+  const double vertices[6] = {0, 0, 0, 1, 0, 0};
+  const int32_t faces[3] = {0, 1, 2};
+  out.add_f64("V", vertices, 2, 3);
+  out.add_i32("F", faces, 1, 3);
+}
+GSP_FUNCTION("test.out_mesh_cols", in, out, gsp::output_mesh()) {
+  const double vertices[3] = {0, 0, 0};
+  const int32_t faces[5] = {0, 0, 0, 0, 0};
+  out.add_f64("V", vertices, 1, 3);
+  out.add_i32("F", faces, 1, 5);
+}
+GSP_FUNCTION("test.out_optional", in, out, gsp::output_ragged("groups").optional()) {}
+GSP_FUNCTION("test.out_optional_half", in, out,
+             gsp::output_ragged("groups").optional()) {
+  out.add_i32("groups.values", nullptr, 0, 1);
+}
+GSP_FUNCTION("test.out_entry_order", in, out,
+             gsp::output_scalar("A", gsp::i32),
+             gsp::output_scalar("B", gsp::i32)) {
+  out.add_scalar("extra_first", int32_t{1});
+  out.add_scalar("extra_second", int32_t{2});
+}
+GSP_FUNCTION("test.out_parameter_order", in, out,
+             gsp::output_scalar("A", gsp::f64),
+             gsp::output_scalar("B", gsp::i32)) {
+  out.add_scalar("A", int32_t{1});
+}
+GSP_FUNCTION("test.out_rows_of_output", in, out,
+             gsp::output("S", gsp::f64).rows_of("V"),
+             gsp::output_points("V")) {
+  const double values[3] = {1, 2, 3};
+  const double vertices[9] = {};
+  out.add_f64("S", values, 3, 1);
+  out.add_f64("V", vertices, 3, 3);
+}
+
+namespace {
+
+void check_result(const support::Result& result, int32_t status, std::string_view message) {
+  CHECK_EQ(result.status, status);
+  CHECK_EQ(result.text(), message);
+}
+
+Bytes mesh_input(size_t vertex_rows, const int32_t* faces, size_t face_rows, size_t face_cols) {
+  gsp::Writer writer;
+  std::vector<double> vertices(vertex_rows * 3, 0.0);
+  writer.add_f64("V", vertices.data(), vertex_rows, 3);
+  writer.add_i32("F", faces, face_rows, face_cols);
+  return writer.to_bytes();
+}
+
+Bytes ragged_input(const int32_t* values,
+                   size_t value_count,
+                   const int32_t* offsets,
+                   size_t offset_count,
+                   std::string_view name = "groups") {
+  gsp::Writer writer;
+  writer.add_i32(std::string(name) + ".values", values, value_count, 1);
+  writer.add_i32(std::string(name) + ".offsets", offsets, offset_count, 1);
+  return writer.to_bytes();
+}
+
+}
+
+TEST_CASE("signature.input_undeclared_precedes_missing_and_uses_entry_order") {
+  gsp::Writer writer;
+  writer.add_scalar("Label", int32_t{1});
+  writer.add_scalar("Extra", int32_t{2});
+  const double a = 1.0;
+  writer.add_scalar("A", a);
+  check_result(support::call("test.sig_entry_order", writer.to_bytes()), 3,
+               "test.sig_entry_order: input \"Label\" is not an input of this function "
+               "(its inputs are \"A\", \"B\")");
+}
+
+TEST_CASE("signature.required_input_missing_lists_actual_arrays") {
+  gsp::Writer writer;
+  const int32_t faces[3] = {0, 0, 0};
+  writer.add_i32("F", faces, 1, 3);
+  check_result(support::call("test.sig_missing", writer.to_bytes()), 3,
+               "test.sig_missing: input \"V\" is missing (the input has \"F\")");
+}
+
+TEST_CASE("signature.dtype_columns_rows_and_parameter_order") {
+  gsp::Writer wrong_dtype;
+  wrong_dtype.add_scalar("V", int32_t{1});
+  check_result(support::call("test.sig_dtype", wrong_dtype.to_bytes()), 3,
+               "test.sig_dtype: input \"V\" must have the type f64, but it has the type i32");
+
+  gsp::Writer wrong_columns;
+  const int32_t faces[30] = {};
+  wrong_columns.add_i32("F", faces, 6, 5);
+  check_result(support::call("test.sig_cols", wrong_columns.to_bytes()), 3,
+               "test.sig_cols: input \"F\" must have 3 or 4 columns, but its shape is 6 x 5");
+
+  gsp::Writer wrong_rows;
+  const double matrix[12] = {};
+  wrong_rows.add_f64("M", matrix, 3, 4);
+  check_result(support::call("test.sig_rows", wrong_rows.to_bytes()), 3,
+               "test.sig_rows: input \"M\" must have 4 rows, but its shape is 3 x 4");
+
+  gsp::Writer order;
+  order.add_scalar("A", int32_t{1});
+  check_result(support::call("test.sig_parameter_order", order.to_bytes()), 3,
+               "test.sig_parameter_order: input \"A\" must have the type f64, but it has the type i32");
+}
+
+TEST_CASE("signature.rows_of_index_and_finite_checks") {
+  gsp::Writer rows;
+  std::vector<double> vertices(8 * 3, 0.0);
+  std::vector<float> values(5, 1.0f);
+  rows.add_f64("V", vertices.data(), 8, 3);
+  rows.add_f32("S", values.data(), 5, 1);
+  check_result(support::call("test.sig_rows_of", rows.to_bytes()), 3,
+               "test.sig_rows_of: input \"S\" must have one row for each row of \"V\" "
+               "(8 rows), but it has 5 rows");
+
+  const int32_t faces[6] = {0, 1, 2, 0, 1, 99};
+  check_result(support::call("test.sig_mesh", mesh_input(8, faces, 2, 3)), 3,
+               "test.sig_mesh: input \"F\" has the index 99 at row 1, column 2, "
+               "but \"V\" has 8 rows");
+
+  gsp::Writer indices;
+  indices.add_f64("V", vertices.data(), 8, 3);
+  const int64_t ids[2] = {0, 99};
+  indices.add_i64("I", ids, 2, 1);
+  check_result(support::call("test.sig_index", indices.to_bytes()), 3,
+               "test.sig_index: input \"I\" has the index 99 at row 1, column 0, "
+               "but \"V\" has 8 rows");
+
+  gsp::Writer non_finite;
+  std::vector<double> points(4 * 3, 0.0);
+  points[9] = std::numeric_limits<double>::quiet_NaN();
+  non_finite.add_f64("V", points.data(), 4, 3);
+  check_result(support::call("test.sig_finite", non_finite.to_bytes()), 3,
+               "test.sig_finite: input \"V\" has the value nan at row 3, column 0, "
+               "but the function accepts only finite values");
+}
+
+TEST_CASE("signature.ragged_pair_is_present_together") {
+  const int32_t values[2] = {1, 2};
+  const int32_t start_offsets[2] = {1, 2};
+  gsp::Writer partial;
+  partial.add_i32("groups.values", values, 2, 1);
+  check_result(support::call("test.sig_ragged", partial.to_bytes()), 3,
+               "test.sig_ragged: input \"groups.offsets\" is missing, "
+               "but \"groups.values\" is present");
+  CHECK_EQ(support::call("test.sig_optional").status, 0);
+
+  gsp::Writer optional_partial;
+  optional_partial.add_i32("groups.values", values, 2, 1);
+  check_result(support::call("test.sig_optional", optional_partial.to_bytes()), 3,
+               "test.sig_optional: input \"groups.offsets\" is missing, "
+               "but \"groups.values\" is present");
+
+  check_result(support::call("test.sig_ragged", ragged_input(values, 2, start_offsets, 2)), 3,
+               "test.sig_ragged: input \"groups.offsets\" must start with 0, but it has the "
+               "value 1 at row 0, column 0");
+
+  const int32_t decreasing_offsets[3] = {0, 2, 1};
+  check_result(support::call("test.sig_ragged", ragged_input(values, 2, decreasing_offsets, 3)), 3,
+               "test.sig_ragged: input \"groups.offsets\" must not decrease, but it has the "
+               "value 1 at row 2, column 0, which is less than the previous value 2 at row 1, "
+               "column 0");
+
+  const int32_t ending_offsets[2] = {0, 1};
+  check_result(support::call("test.sig_ragged", ragged_input(values, 2, ending_offsets, 2)), 3,
+               "test.sig_ragged: input \"groups.offsets\" must end with the value count of "
+               "\"groups.values\" (2), but it ends with the value 1 at row 1, column 0");
+}
+
+TEST_CASE("signature.read_and_has_faults_are_internal") {
+  gsp::Writer wrong_read;
+  wrong_read.add_scalar("A", 1.0);
+  check_result(support::call("test.sig_read_wrong_type", wrong_read.to_bytes()), 4,
+               "test.sig_read_wrong_type: the function and its signature disagree: "
+               "input \"A\" must have the type i32, but it has the type f64");
+
+  gsp::Writer inputs;
+  const double vertices[3] = {0, 0, 0};
+  const int32_t face[3] = {0, 0, 0};
+  inputs.add_f64("V", vertices, 1, 3);
+  inputs.add_i32("F", face, 1, 3);
+  inputs.add_str("label", "x");
+  check_result(support::call("test.sig_has_undeclared", inputs.to_bytes()), 4,
+               "test.sig_has_undeclared: the function and its signature disagree: "
+               "input \"Label\" is not an input of this function "
+               "(its inputs are \"V\", \"F\", \"label\")");
+
+  const int32_t ragged_values[2] = {1, 2};
+  const int32_t ragged_offsets[2] = {0, 2};
+  const Bytes valid_ragged = ragged_input(ragged_values, 2, ragged_offsets, 2);
+  check_result(support::call("test.sig_has_ragged_logical_name", valid_ragged), 4,
+               "test.sig_has_ragged_logical_name: the function and its signature disagree: "
+               "input \"groups\" is not an input of this function "
+               "(its inputs are \"groups.values\", \"groups.offsets\")");
+
+  const int32_t bad_face[3] = {0, 0, 3};
+  check_result(support::call("test.raw_mesh_reader", mesh_input(3, bad_face, 1, 3)), 4,
+               "test.raw_mesh_reader: the function and its signature disagree: input \"F\" has "
+               "the index 3 at row 0, column 2, but \"V\" has 3 rows");
+
+  gsp::Writer ragged;
+  const int32_t values[2] = {1, 2};
+  const int32_t offsets[2] = {1, 2};
+  ragged.add_i32("groups.values", values, 2, 1);
+  ragged.add_i32("groups.offsets", offsets, 2, 1);
+  check_result(support::call("test.raw_ragged_reader", ragged.to_bytes()), 4,
+               "test.raw_ragged_reader: the function and its signature disagree: input "
+               "\"groups.offsets\" must start with 0, but it has the value 1 at row 0, "
+               "column 0");
+}
+
+TEST_CASE("signature.output_undeclared_missing_dtype_and_shape") {
+  check_result(support::call("test.out_undeclared"), 4,
+               "test.out_undeclared: the function broke its signature: output \"extra\" is not an "
+               "output of this function (its outputs are \"answer\")");
+  check_result(support::call("test.out_missing"), 4,
+               "test.out_missing: the function broke its signature: output \"answer\" is missing "
+               "(the output has no arrays)");
+  check_result(support::call("test.out_dtype"), 4,
+               "test.out_dtype: the function broke its signature: output \"answer\" must have the "
+               "type f64, but it has the type i32");
+  check_result(support::call("test.out_cols"), 4,
+               "test.out_cols: the function broke its signature: output \"M\" must have 3 columns, "
+               "but its shape is 2 x 2");
+  check_result(support::call("test.out_rows"), 4,
+               "test.out_rows: the function broke its signature: output \"M\" must have 4 rows, "
+               "but its shape is 3 x 3");
+  check_result(support::call("test.out_entry_order"), 4,
+               "test.out_entry_order: the function broke its signature: output \"extra_first\" "
+               "is not an output of this function (its outputs are \"A\", \"B\")");
+  check_result(support::call("test.out_parameter_order"), 4,
+               "test.out_parameter_order: the function broke its signature: output \"A\" must have "
+               "the type f64, but it has the type i32");
+}
+
+TEST_CASE("signature.output_relations_finite_and_pairs") {
+  gsp::Writer input;
+  const double vertices[24] = {};
+  input.add_f64("V", vertices, 8, 3);
+  check_result(support::call("test.out_rows_of", input.to_bytes()), 4,
+               "test.out_rows_of: the function broke its signature: output \"S\" must have one row "
+               "for each row of \"V\" (8 rows), but it has 5 rows");
+  check_result(support::call("test.out_index", input.to_bytes()), 4,
+               "test.out_index: the function broke its signature: output \"I\" has the index 99 at "
+               "row 1, column 0, but \"V\" has 8 rows");
+  check_result(support::call("test.out_finite"), 4,
+               "test.out_finite: the function broke its signature: output \"P\" has the value inf "
+               "at row 0, column 1, but the function accepts only finite values");
+  check_result(support::call("test.out_ragged"), 4,
+               "test.out_ragged: the function broke its signature: output \"groups.offsets\" is "
+               "missing, but \"groups.values\" is present");
+  check_result(support::call("test.out_ragged_start"), 4,
+               "test.out_ragged_start: the function broke its signature: output "
+               "\"groups.offsets\" must start with 0, but it has the value 1 at row 0, column 0");
+  check_result(support::call("test.out_ragged_decrease"), 4,
+               "test.out_ragged_decrease: the function broke its signature: output "
+               "\"groups.offsets\" must not decrease, but it has the value 1 at row 2, column 0, "
+               "which is less than the previous value 2 at row 1, column 0");
+  check_result(support::call("test.out_ragged_end"), 4,
+               "test.out_ragged_end: the function broke its signature: output "
+               "\"groups.offsets\" must end with the value count of \"groups.values\" (2), "
+               "but it ends with the value 1 at row 1, column 0");
+  check_result(support::call("test.out_optional_half"), 4,
+               "test.out_optional_half: the function broke its signature: output "
+               "\"groups.offsets\" is missing, but \"groups.values\" is present");
+  check_result(support::call("test.out_mesh_index"), 4,
+               "test.out_mesh_index: the function broke its signature: output \"F\" has the index 2 "
+               "at row 0, column 2, but \"V\" has 2 rows");
+  check_result(support::call("test.out_mesh_cols"), 4,
+               "test.out_mesh_cols: the function broke its signature: output \"F\" must have 3 or 4 "
+               "columns, but its shape is 1 x 5");
+  CHECK_EQ(support::call("test.out_optional").status, 0);
+  const support::Result output_reference = support::call("test.out_rows_of_output");
+  CHECK_EQ(output_reference.status, 0);
+  const gsp::Reader output_reference_reader(output_reference.bytes.data(), output_reference.bytes.size());
+  CHECK_EQ(output_reference_reader.f64("S", 1).rows, 3);
+}
+
+TEST_CASE("signature.output_mesh_helpers_and_optional_access") {
+  const int32_t face[3] = {0, 1, 2};
+  const Bytes input = mesh_input(3, face, 1, 3);
+  const gsp::Reader reader(input.data(), input.size());
+  const gsp::MeshView mesh = gsp::read_mesh(reader);
+  CHECK_EQ(mesh.V.rows, 3);
+  CHECK_EQ(mesh.F(0, 2), 2);
+  CHECK_EQ(mesh.vertex_count(), 3);
+  CHECK_EQ(mesh.face_count(), 1);
+  CHECK_EQ(mesh.face_size(), 3);
+
+  gsp::Writer writer;
+  gsp::add_mesh(writer, mesh, "copy");
+  const Bytes copied = writer.to_bytes();
+  const gsp::Reader copied_reader(copied.data(), copied.size());
+  CHECK_EQ(copied_reader.f64("copy.V", 3).rows, 3);
+  CHECK_EQ(copied_reader.i32("copy.F", 3)(0, 2), 2);
+
+  double raw_vertices[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  int32_t raw_faces[3] = {0, 1, 2};
+  gsp::Writer raw_writer;
+  gsp::add_mesh(raw_writer, raw_vertices, 3, raw_faces, 1, 3, "raw");
+  raw_vertices[0] = 99;
+  raw_faces[0] = 99;
+  const Bytes raw_copy = raw_writer.to_bytes();
+  const gsp::Reader raw_reader(raw_copy.data(), raw_copy.size());
+  const gsp::MeshView raw_mesh = gsp::read_mesh(raw_reader, "raw");
+  CHECK_EQ(raw_mesh.vertex_count(), 3);
+  CHECK_EQ(raw_mesh.face_count(), 1);
+  CHECK_EQ(raw_mesh.face_size(), 3);
+  CHECK_EQ(raw_mesh.V(0, 0), 0.0);
+  CHECK_EQ(raw_mesh.F(0, 0), 0);
+
+  gsp::Writer invalid_mesh_writer;
+  bool rejected_face_size = false;
+  try {
+    gsp::add_mesh(invalid_mesh_writer, raw_vertices, 3, raw_faces, 1, 2);
+  } catch (const gsp::WriterError& error) {
+    rejected_face_size = std::string_view(error.what()) ==
+                         "mesh face size must be 3 or 4, but it is 2";
+  }
+  CHECK(rejected_face_size);
+  CHECK(invalid_mesh_writer.descriptors().empty());
+
+  const support::Result echoed = support::call("gsp.echo", input);
+  CHECK_EQ(echoed.status, 0);
+  const gsp::Reader echoed_reader(echoed.bytes.data(), echoed.bytes.size());
+  const gsp::MeshView echoed_mesh = gsp::read_mesh(echoed_reader);
+  CHECK_EQ(echoed_mesh.F(0, 1), 1);
+
+  const support::Result roundtrip = support::call("test.mesh_roundtrip", input);
+  CHECK_EQ(roundtrip.status, 0);
+  const gsp::Reader roundtrip_reader(roundtrip.bytes.data(), roundtrip.bytes.size());
+  CHECK_EQ(gsp::read_mesh(roundtrip_reader).F(0, 2), 2);
+}
+
+TEST_CASE("signature.read_mesh_validates_without_a_signature") {
+  const double vertices[9] = {};
+  const int32_t wrong_vertices[9] = {};
+  const int32_t faces[3] = {0, 1, 2};
+
+  gsp::Writer wrong_vertex_type;
+  wrong_vertex_type.add_i32("V", wrong_vertices, 3, 3);
+  wrong_vertex_type.add_i32("F", faces, 1, 3);
+  const Bytes wrong_vertex_type_bytes = wrong_vertex_type.to_bytes();
+  const gsp::Reader wrong_vertex_type_reader(wrong_vertex_type_bytes.data(),
+                                             wrong_vertex_type_bytes.size());
+  CHECK_THROWS(gsp::read_mesh(wrong_vertex_type_reader), gsp::BadInput,
+               "input \"V\" must have the type f64");
+
+  gsp::Writer wrong_vertex_columns;
+  wrong_vertex_columns.add_f64("V", vertices, 3, 2);
+  wrong_vertex_columns.add_i32("F", faces, 1, 3);
+  const Bytes wrong_vertex_columns_bytes = wrong_vertex_columns.to_bytes();
+  const gsp::Reader wrong_vertex_columns_reader(wrong_vertex_columns_bytes.data(),
+                                                wrong_vertex_columns_bytes.size());
+  CHECK_THROWS(gsp::read_mesh(wrong_vertex_columns_reader), gsp::BadInput,
+               "input \"V\" must have 3 columns");
+
+  gsp::Writer wrong_face_columns;
+  wrong_face_columns.add_f64("V", vertices, 3, 3);
+  wrong_face_columns.add_i32("F", faces, 1, 2);
+  const Bytes wrong_face_columns_bytes = wrong_face_columns.to_bytes();
+  const gsp::Reader wrong_face_columns_reader(wrong_face_columns_bytes.data(),
+                                              wrong_face_columns_bytes.size());
+  CHECK_THROWS(gsp::read_mesh(wrong_face_columns_reader), gsp::BadInput,
+               "input \"F\" must have 3 or 4 columns");
+
+  const double two_vertices[6] = {};
+  gsp::Writer bad_index;
+  bad_index.add_f64("V", two_vertices, 2, 3);
+  bad_index.add_i32("F", faces, 1, 3);
+  const Bytes bad_index_bytes = bad_index.to_bytes();
+  const gsp::Reader bad_index_reader(bad_index_bytes.data(), bad_index_bytes.size());
+  CHECK_THROWS(gsp::read_mesh(bad_index_reader), gsp::BadInput,
+               "input \"F\" has the index 2 at row 0, column 2");
+}
+
+TEST_CASE("signature.param_modifiers_return_changed_values") {
+  const gsp::Param base = gsp::input("A", gsp::f64);
+  const gsp::Param one = base.cols(1);
+  const gsp::Param two = base.cols(1, 2);
+  const gsp::Param three = base.cols(1, 2, 3);
+  const gsp::Param four = base.cols(1, 2, 3, 4);
+  CHECK(base.column_counts.empty());
+  CHECK(one.column_counts == std::vector<uint32_t>{1});
+  CHECK(two.column_counts == (std::vector<uint32_t>{1, 2}));
+  CHECK(three.column_counts == (std::vector<uint32_t>{1, 2, 3}));
+  CHECK(four.column_counts == (std::vector<uint32_t>{1, 2, 3, 4}));
+  CHECK(gsp::input("M", gsp::f64).rows(7).row_count == 7);
+  const gsp::Param shaped = gsp::input("M", gsp::f64).shape(4, 3);
+  CHECK(shaped.row_count == 4 && shaped.column_counts == std::vector<uint32_t>{3});
+  CHECK(!base.is_optional && base.finite);
+  CHECK(base.optional().is_optional);
+  CHECK(!base.any_value().finite);
+}
+
+int main(int argc, char** argv) {
+  return check::run(argc, argv);
+}

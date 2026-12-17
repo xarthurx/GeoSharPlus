@@ -2,7 +2,7 @@
 
 Read this file before you change native code, bridge code or tests in a
 repository that contains this `core/` directory. `core/SPEC.md` is the exact
-contract for the binary format and the C ABI.
+contract for the binary format, the C ABI and the function signatures.
 
 ## The model
 
@@ -10,6 +10,10 @@ The plugin has one native library and one .NET assembly. The .NET assembly
 calls the native library through one exported function, `gsp_call`. Each call
 sends one bundle and receives one bundle. A bundle is a set of named numeric
 arrays.
+
+Each native function declares its inputs and its outputs. This declaration is
+the signature of the function. The core validates each call against it before
+your code runs, and it validates the result after your code returns.
 
 You never write `extern "C"`, `DllImport`, marshalling code or code that
 releases native memory. You write a C++ function with `GSP_FUNCTION`, and you
@@ -21,6 +25,7 @@ call it by name with `Native.Call`.
 |-------------------------|----------|--------------------------------------------------|
 | `core/`                 | Upstream | This directory. Do not edit it.                  |
 | `gsp.lock`              | Tool     | Version and hashes of `core/`.                   |
+| `INTERFACE.md`          | Tool     | The signatures of all native functions.          |
 | `Directory.Build.props` | Plugin   | `GspNativeName`: the name of the native library. |
 | `native/`               | Plugin   | C++ functions and `CMakeLists.txt`.              |
 | `plugin/`               | Plugin   | The Grasshopper plugin (C#).                     |
@@ -33,26 +38,57 @@ repository and then run `gsp.py update`.
 
 ## Rules for native functions
 
-1. Define each function with `GSP_FUNCTION("<plugin>.<name>", in, out)`. Use
-   lowercase letters, digits and `_` in the name.
-2. Read each input through `in` (`gsp::Reader`). Give the column count that
-   you expect: `in.f64("V", 3)`. The reader rejects a wrong type or shape.
-3. Validate each index before you use it. Validate each count before you
-   allocate memory for it.
-4. To report a problem to the user, throw `gsp::Error` with a specific
-   message. Include the values that are wrong.
+1. Define each function with
+   `GSP_FUNCTION("<plugin>.<name>", in, out, <parameters>)`. Use lowercase
+   letters, digits and `_` in the name.
+2. Declare each input and each output as a parameter. The core rejects an
+   input array that is not declared, and it rejects an output array that is
+   not declared.
+3. Put each condition that a declaration can express into the declaration:
+   the dtype, the column counts, `rows_of`, `index_of` and the mesh kind. The
+   core then rejects a bad input before your code runs.
+4. Validate in your code each condition that a declaration cannot express,
+   for example a range of values. Throw `gsp::Error` with a specific message.
+   Include the values that are wrong.
 5. Do not catch exceptions to hide them. The dispatcher catches all
    exceptions and returns them to C# as an error.
-6. Do not use global variables, static variables or caches that a call can
-   change. Two threads can run the same function at the same time.
+6. Do not use global variables or static variables that a call can change.
+   The one exception is a `gsp::Cache`. Two threads can run the same function
+   at the same time.
 7. Make each function deterministic: the same input gives the same output.
-   If a function needs random numbers, take the seed as an input.
+   If a function needs random numbers, declare a seed as an input and make a
+   new generator from the seed in each call.
 8. Do not keep a pointer or a view from `in` after the function returns.
 9. Do not call `exit`, `abort` or `std::terminate`. Do not write to `stdout`.
-10. If a function needs state from an earlier call, return the state as
-    arrays and take the arrays as input in the next call.
-11. Use the conventions in `core/SPEC.md` section 4 for scalars, strings,
+10. Use the conventions in `core/SPEC.md` section 4 for scalars, strings,
     points, meshes and lists of integer lists.
+
+### Parameters
+
+| Declaration | Arrays | The core checks |
+|---|---|---|
+| `gsp::input("S", gsp::f64).cols(1)` | `S` | dtype, column count, finite values |
+| `gsp::input("M", gsp::f64).shape(4, 4)` | `M` | dtype, exact shape, finite values |
+| `gsp::input_points("P")` | `P` | `f64`, 3 columns, finite values |
+| `gsp::input_scalar("count", gsp::i32)` | `count` | dtype, 1 x 1 |
+| `gsp::input_bool("flip")` | `flip` | `u8`, 1 x 1 |
+| `gsp::input_string("label")` | `label` | `u8`, 1 column |
+| `gsp::input_ragged("groups")` | `groups.values`, `groups.offsets` | `i32`, the rules for the offsets |
+| `gsp::input_mesh()` | `V`, `F` | `V` is `f64` n x 3 and finite. `F` is `i32` with 3 or 4 columns. Each index in `F` is a row of `V`. |
+
+An output has the same declarations with `output` in place of `input`.
+
+Properties that you add to a declaration:
+
+| Property | Meaning |
+|---|---|
+| `.cols(3)`, `.cols(3, 4)` | The permitted column counts. |
+| `.rows(4)`, `.shape(4, 4)` | An exact row count, or an exact shape. |
+| `.rows_of("V")` | The array has one row for each row of `V`. |
+| `.index_of("V")` | Each value is a row index of `V`. Use it for each array of indices. |
+| `.optional()` | The parameter can be absent. Test it with the name of an array: `in.has("label")`, `in.has("groups.values")` for a list of integer lists, `in.has("V")` for a mesh. |
+| `.any_value()` | NaN and infinity are permitted. |
+| `.triangles()` | For a mesh: `F` must have 3 columns. |
 
 Example:
 
@@ -60,23 +96,60 @@ Example:
 #include <gsp/eigen.h>
 #include <gsp/gsp.h>
 
-GSP_FUNCTION("example.scale_points", in, out) {
-  const auto P = gsp::map(in.f64("P", 3));       // a view of the input, n x 3
+// Scales the points of a mesh away from a set of fixed vertices.
+GSP_FUNCTION("example.scale_free_vertices", in, out,
+             gsp::input_mesh(),
+             gsp::input("fixed", gsp::i32).cols(1).index_of("V"),
+             gsp::input_scalar("factor", gsp::f64),
+             gsp::output_points("P").rows_of("V")) {
+  const gsp::MeshView mesh = gsp::read_mesh(in);
+  const auto fixed = in.i32("fixed");            // each index is valid
   const double factor = in.scalar<double>("factor");
-  if (!(factor > 0.0)) {
+  if (factor <= 0.0) {
     throw gsp::Error("factor must be larger than 0, but it is " + std::to_string(factor));
   }
-  gsp::add(out, "P", P * factor);
+  ...
+  gsp::add(out, "P", result);
 }
 ```
 
-`native/src/` in the upstream repository has five complete examples.
+`native/src/` in the upstream repository has complete examples.
+
+### A cache
+
+If a function has an expensive step that depends on a part of its input, keep
+the result of the step in a `gsp::Cache`. A cache does not change the output
+of a function. It only makes a later call faster.
+
+```cpp
+#include <gsp/cache.h>
+
+static gsp::Cache<Factorization> cache;                 // inside the function
+const auto key = gsp::CacheKey().add(mesh.V).add(mesh.F);
+const std::shared_ptr<const Factorization> factorization =
+    cache.get_or_make(key, [&] { return factorize(mesh); });
+```
+
+- Put each input that the value depends on into the key. A key that does not
+  have one of these inputs gives wrong results.
+- Do not change a value after `get_or_make` returns it. Other threads use the
+  same value.
+- Do not pass a handle to a cached value to C#. C# sends the inputs again in
+  each call, and the cache finds the value.
+- A key keeps a copy of its inputs, and each call compares it. Use a cache
+  only for a step that costs much more than a copy of its inputs.
+- Do not call `get_or_make` with the same key from the code that makes the
+  value. That call waits for itself.
+
+The test `Replay` finds a key that does not have each input. For that, the
+case files of the function need two cases or more with the same cached part
+and a different other input.
 
 ## Rules for C# code
 
 1. Call native code only with `Gsp.Native.Call(name, bundle)`.
-2. Build the input with `Gsp.Bundle`. Read the output from the bundle that
-   `Native.Call` returns.
+2. Build the input with `Gsp.Bundle`. Send only the arrays that the function
+   declares. Read the output from the bundle that `Native.Call` returns.
 3. Convert Rhino geometry with the Rhino extension methods of `Bundle`:
    `AddMesh`, `GetMesh`, `AddPoints`, `GetPoints`, `AddTransform`.
 4. Derive Grasshopper components from `GspComponent` and override `Solve`.
@@ -96,23 +169,30 @@ double area = result.GetDouble("area");
 
 ## Procedure: add a native function
 
-1. Write the function in a `.cpp` file in `native/src/`. If the file is new,
-   add it to `native/CMakeLists.txt`.
+1. Write the function in a `.cpp` file in `native/src/`, with its signature.
+   If the file is new, add it to `native/CMakeLists.txt`.
 2. Build the native library. Use the preset `macos` or `windows`.
    `cd native && cmake --preset macos && cmake --build --preset macos`
-3. Write a test in `tests/`. Call the function with a small input through
+3. Write the interface listing again, and read the entry of your function.
+   `python3 core/tools/gsp.py interface`
+4. Write a test in `tests/`. Call the function with a small input through
    `GspCase.Call(function, caseName, input)`.
-4. Assert a result that you know from a different source: an analytic value,
+5. Assert a result that you know from a different source: an analytic value,
    an invariant, or a second implementation.
-5. Run the test until it passes. Then record the case files.
+6. Run the test until it passes. Then record the case files. A run that
+   records skips the four generic tests.
    `GSP_RECORD_DIR="$PWD/tests/cases" dotnet test tests`
-6. Add the new files in `tests/cases/<function name>/` to the commit.
-7. Call the function from a component in `plugin/`.
-8. Run the acceptance command. All steps must pass.
+7. Run `dotnet test tests` again without the variable. The generic tests now
+   use the new case files. Add `INTERFACE.md` and the new files in
+   `tests/cases/<function name>/` to the commit.
+8. Call the function from a component in `plugin/`.
+9. Run the acceptance command. All steps must pass.
    `python3 core/tools/gsp.py check`
 
 Keep the input of a case small: some tens of vertices. A case file is in the
-repository.
+repository. Record two cases or more for a function with a cache: the cases
+must have the same cached part and a different other input. Assert the result
+of each case in its test: the second call of a recording run uses the cache.
 
 ## Tests that run for each function
 
@@ -121,13 +201,19 @@ use the case files in `tests/cases/`.
 
 | Test                       | What it proves                                           |
 |----------------------------|----------------------------------------------------------|
-| `Replay`                   | Each case file gives the recorded output on this platform. |
+| `Replay`                   | Each case file gives the recorded output on this platform. The test calls each case three times: with empty caches, then after the other cases in file order, then after the other cases in the opposite order. A result that depends on an earlier call fails. |
 | `EachFunctionHasACase`     | Each registered function has one case file or more.      |
-| `ThreadsGiveTheSameOutput` | Concurrent calls give the recorded output.               |
+| `ThreadsGiveTheSameOutput` | Concurrent calls give the output of one call before them. The threads start with empty caches. |
 | `BadInputDoesNotCrash`     | Changed inputs give a result or an error, not a crash and not a call that does not return. |
 
 CI runs the same case files on Windows x64 and macOS arm64. A difference
 between the platforms fails `Replay`.
+
+If an output is different on a second platform for a reason that you cannot
+remove, name its array in the `loose` argument of `GspCase.Call`. `Replay`
+then compares only the dtype and the column count of that array. Random
+numbers from a library are such a reason. `ThreadsGiveTheSameOutput` always
+compares all values, so each function must be deterministic on one platform.
 
 If native code stops the test process, `dotnet test` waits for about 60
 seconds, prints `[FATAL ERROR] Xunit.Sdk.TestPipelineException` and gives no
@@ -138,12 +224,10 @@ prints that line.
 Limits of these tests:
 
 - A case file records what the function did. It does not prove that the
-  result is correct. Record a case only after the test in step 4 passes.
-- `Replay` calls each function one time for each case, in a new process. It
-  does not find state that changes the output of a later call.
-  `ThreadsGiveTheSameOutput` finds that state.
+  result is correct. Record a case only after the test in step 5 passes.
 - `BadInputDoesNotCrash` finds a crash. It does not find a wrong result or a
-  small read outside an array.
+  small read outside an array. Declare `index_of` for each array of indices:
+  the core then rejects a bad index before your code reads it.
 - No test runs the components. They need Rhino.
 
 If you change a function and its output changes on purpose, delete the old
@@ -158,15 +242,20 @@ steps and stops at the first step that fails:
 1. `gsp.py verify`: `core/` is not modified.
 2. Native build and `ctest`: the library exports only the three `gsp_`
    symbols. On macOS, the library is arm64 with a minimum OS of 12.4.
-3. `dotnet test tests`.
-4. `dotnet build plugin -c Release`. The build puts the package content in
+3. `gsp.py interface --check`: `INTERFACE.md` agrees with the signatures in
+   the native library.
+4. `dotnet test tests`.
+5. `dotnet build plugin -c Release`. The build puts the package content in
    `artifacts/plugin/`.
-5. `gsp.py check-package artifacts/plugin`: the package contains no assembly
+6. `gsp.py check-package artifacts/plugin`: the package contains no assembly
    that Rhino supplies and no native library with a wrong name, a wrong
    architecture or more exports.
 
 The command does not start Rhino. Before a release, load the plugin in
 Rhino 8 on Windows and on macOS and run the test definition of the plugin.
+
+The command does not start if `GSP_RECORD_DIR` is set, because a run that
+records skips the generic tests.
 
 `Directory.Build.props` can set `GspNativeSourceDir`, `GspTestsDir` and
 `GspPluginDir` if the folders have other names.
