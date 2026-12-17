@@ -1,54 +1,41 @@
-# Prerequisites
-*.d
+# Build output
+artifacts/
+build/
+bin/
+obj/
+out/
+.vs/
+*.user
 
-# Compiled Object files
-*.slo
-*.lo
+# Native libraries and objects
 *.o
 *.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Compiled Dynamic libraries
+*.a
+*.lib
 *.so
 *.dylib
 *.dll
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
 *.exe
-*.out
-*.app
+*.pdb
 
-# vcpkg installed libraries
-vcpkg_installed
-CMakeFiles
+# CMake
+CMakeFiles/
 CMakeCache.txt
-build
-.vs
-GeoBridgeNET/obj
-GeoBridgeDemoGH/obj
-GeoBridgeNET/bin
-GeoBridgeDemoGH/bin
-bin
-GeoSharPlusNET/obj
-GSPdemoGH/obj
-GSPdemoConsole/obj
-GeoSharPlusNET.Tests/obj
+CMakeUserPresets.json
+_deps/
+vcpkg_installed/
 
-# Build outputs and test results
-cppPrebuild/
-coverage/
+# .NET tests
 TestResults/
+coverage/
 *.trx
+
+# Python
+__pycache__/
+*.pyc
+
+# v1 build output
+cppPrebuild/
+
+# OS
+.DS_Store

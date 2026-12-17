@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Must be equal to GspNativeName in Directory.Build.props.
+  GSP_NATIVE_NAME: GspExampleNative
+
+jobs:
+  # The two supported platforms. Rhino is not installed on the runners,
+  # so no step needs Rhino.
+  check:
+    name: Check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows x64
+          - os: macos-latest
+            name: macOS arm64
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # This is the command that a developer runs before a commit. It verifies
+      # core/ against gsp.lock, builds the native library, checks its exports,
+      # runs all tests, builds the plugin and checks the plugin package.
+      # The tests replay the case files in tests/cases/ on this platform.
+      - name: Run all checks
+        run: python core/tools/gsp.py check
+
+      # If native code stops the test process, this file names the last call.
+      - name: Show the last native call
+        if: failure()
+        shell: bash
+        run: find . -name gsp-last-call.txt -exec cat {} \;
+
+      - name: Upload the plugin package
+        uses: actions/upload-artifact@v7
+        with:
+          name: plugin-${{ runner.os }}
+          path: artifacts/plugin/
+          if-no-files-found: error
+
+  # Put the Windows files and the macOS files in one folder, and check that
+  # the folder is a correct package for the two platforms.
+  package:
+    name: Package for Windows and macOS
+    needs: check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: plugin-*
+          path: package
+          merge-multiple: true
+
+      - name: Check the package
+        run: python3 core/tools/gsp.py check-package package --require win,mac --native "$GSP_NATIVE_NAME"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: plugin-package
+          path: package/
+          if-no-files-found: error

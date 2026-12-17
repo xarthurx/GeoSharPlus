@@ -1,0 +1,8 @@
+# Each text file has LF line ends on each platform. gsp.lock records hashes of the core
+# files, and the tests compare text, so the bytes must not depend on the platform.
+* text=auto eol=lf
+
+# A case file is a binary bundle. Git must not change its bytes.
+*.gspb binary
+*.png binary
+*.ai binary

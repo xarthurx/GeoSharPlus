@@ -4,401 +4,123 @@
 <h1><b>GeoSharPlus</b></h1>
 </div>
 
-GeoSharPlus is a C++/C# interoperability library for geometry data exchange. It uses [FlatBuffers](https://flatbuffers.dev/) to move geometry between managed (.NET) and native (C++) code on Windows and macOS. Rhino and Grasshopper were the first target. This repository is a **template**: click "Use this template" and add your own C++ functions.
+GeoSharPlus is a small core for Rhino 8 and Grasshopper plugins that have C# components and C++ algorithms. It gives a plugin one call path between C# and C++. It also gives machine checks for that path, so that an AI agent can write the bridge code and a machine can verify it.
 
-## 🚀 Quick Start (Using This Template)
+Version 2 is a new design. Version 1, the FlatBuffers template, is the tag [`v1.1.0`](https://github.com/xarthurx/GeoSharPlus/tree/v1.1.0). [`core/UPGRADING.md`](core/UPGRADING.md) has the procedure to move a plugin from version 1.
 
-### 1. Create Your Project from This Template
-
-Click **"Use this template"** on GitHub to create your own repository.
-
-### 2. Clone and Build
-
-```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_PROJECT.git
-cd YOUR_PROJECT
-
-# Set VCPKG_ROOT to your vcpkg checkout. The CMake presets read it.
-# macOS / Linux shell:
-export VCPKG_ROOT=/path/to/vcpkg
-# Windows PowerShell:
-#   $env:VCPKG_ROOT = "C:\path\to\vcpkg"
-
-# Build the C++ library
-cd GeoSharPlusCPP
-
-# macOS
-cmake --preset macos-default
-cmake --build --preset macos-release
-
-# Windows (use a Visual Studio Developer shell, so that Ninja finds the MSVC compiler)
-cmake --preset windows-default
-cmake --build --preset windows-release
-
-# Build the C# library
-cd ../GeoSharPlusNET
-dotnet build
-```
-
-The `macos-default` preset uses the `arm64-osx` vcpkg triplet (Apple Silicon). The `windows-default` preset uses `x64-windows`. The first configure step downloads and builds the vcpkg dependencies, so it takes some time.
-
-### 3. Add Your Custom Functions
-
-See the [Extension Guide](#-adding-your-own-functions) below.
-
-### 4. Run the Demos
-
-The demo projects `GSPdemoConsole` and `GSPdemoGH` build and run on Windows and macOS. See [How the Native Library Reaches the Demos](#-how-the-native-library-reaches-the-demos).
-
----
-
-## 📁 Project Structure
+## How it works
 
 ```
-GeoSharPlus/
-├── GeoSharPlusCPP/              # C++ Native Library
-│   ├── CMakeLists.txt           # ⚠️ UPSTREAM - Build configuration
-│   ├── CMakePresets.json        # ⚠️ UPSTREAM - Build presets (windows-*, macos-*)
-│   ├── vcpkg.json               # ⚠️ UPSTREAM - Pinned dependencies
-│   ├── include/GeoSharPlusCPP/
-│   │   ├── Core/                # ⚠️ UPSTREAM - Core types & macros (Macro.h, MathTypes.h, Geometry.h)
-│   │   ├── Serialization/       # ⚠️ UPSTREAM - FlatBuffers serialization (Serializer.h)
-│   │   └── Extensions/          # ✅ YOUR CODE HERE (ExampleExtensions.h)
-│   ├── src/
-│   │   ├── Core/                # ⚠️ UPSTREAM - Core implementations
-│   │   ├── Serialization/       # ⚠️ UPSTREAM - Serialization implementations
-│   │   └── Extensions/          # ✅ YOUR CODE HERE (ExampleExtensions.cpp)
-│   └── schema/
-│       ├── *.fbs                # ⚠️ UPSTREAM - Core FlatBuffer schemas
-│       └── extensions/          # ✅ YOUR SCHEMAS HERE
-│
-├── GeoSharPlusNET/              # C# Wrapper Library
-│   ├── Core/                    # ⚠️ UPSTREAM - Core utilities
-│   │   ├── MarshalHelper.cs     # Memory marshaling helpers
-│   │   ├── Platform.cs          # OS detection, library paths
-│   │   └── Serializer.cs        # FlatBuffers serialization for GSP types
-│   ├── Geometry/                # ⚠️ UPSTREAM - Platform-independent geometry types
-│   │   ├── Vec2.cs              # 2D point/vector
-│   │   ├── Vec3.cs              # 3D point/vector
-│   │   ├── Mesh.cs              # Mesh with vertices and faces
-│   │   └── IGeometryAdapter.cs  # Interface for CAD platform adapters
-│   ├── Adapters/                # CAD Platform Adapters
-│   │   └── Rhino/               # ⚠️ UPSTREAM - Rhino adapter
-│   │       └── RhinoAdapter.cs  # Converts Rhino types ↔ GSP types
-│   ├── Extensions/              # ✅ YOUR CODE HERE
-│   │   ├── _README.md           # Detailed extension guide
-│   │   └── ExampleExtensions.cs # Example: Point/Mesh roundtrip
-│   ├── RuntimeInit.cs           # ⚠️ UPSTREAM - Platform initialization
-│   └── Wrapper.cs               # ⚠️ UPSTREAM - High-level API for Rhino types
-│
-├── GeoSharPlusNET.Tests/        # xUnit tests for Core and Geometry (no Rhino needed)
-├── generated/                   # ⚠️ UPSTREAM - Generated FlatBuffers code (tracked)
-│   └── GSP_FB/
-│       ├── cpp/                 # *_generated.h
-│       └── csharp/              # *_generated.cs
-├── cppPrebuild/                 # Build output: native library (created by CMake, not tracked)
-├── GSPdemoGH/                   # Example Grasshopper Plugin
-├── GSPdemoConsole/              # Example Console App
-├── GSP.DEMO.sln                 # Solution for the demos
-├── scripts/
-│   └── sync-upstream.ps1        # Update from template
-└── UPSTREAM_FILES.md            # List of upstream files
+C# (Rhino, Grasshopper)                      C++ (algorithms)
+Bundle --ToBytes--> gsp_call(name, bytes) --> Reader -> your function -> Writer
+Bundle <--Parse---  bytes, then gsp_free  <-- bytes
 ```
 
----
+- A plugin has one native library and one .NET assembly.
+- The native library exports three C functions: `gsp_call`, `gsp_free` and `gsp_abi_version`.
+- Each call sends one bundle and receives one bundle. A bundle is a set of named numeric arrays.
+- A C++ exception does not leave the native library. C# receives a status and a message.
+- The C# core is source code in the plugin assembly, and the native library has a name that the plugin selects. Two plugins in one Rhino process do not share a file name.
 
-## 📦 Architecture Overview
-
-The library uses a layered architecture with platform-independent core types:
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Your Application (Grasshopper Plugin, Console App, etc.)  │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│  GSP.Extensions (Your custom C++↔C# bridge functions)      │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│  GSP.Adapters (CAD-specific: Rhino, AutoCAD, etc.)         │
-│  Converts CAD types ↔ GSP.Geometry types                   │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│  GSP.Geometry (Platform-independent: Vec3, Mesh, etc.)     │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│  GSP.Core (Serializer, MarshalHelper, Platform detection)  │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│  GeoSharPlusCPP.dll / libGeoSharPlusCPP.dylib (C++ Native) │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Key Concepts:**
-
-- **GSP.Geometry**: Platform-independent types (`Vec3`, `Vec2`, `Mesh`) that don't depend on any CAD software
-- **GSP.Adapters**: Convert between CAD-specific types (e.g., `Rhino.Geometry.Point3d`) and GSP types
-- **GSP.Core**: Serialization and memory management utilities
-- **GSP.Extensions**: Your custom C++ functions with C# bindings
-
----
-
-## ✨ Adding Your Own Functions
-
-> 💡 For a detailed step-by-step guide with more examples, see `GeoSharPlusNET/Extensions/_README.md`
-
-### Step 1: Create C++ Header
-
-Create a new file in `GeoSharPlusCPP/include/GeoSharPlusCPP/Extensions/`:
+A native function:
 
 ```cpp
-// MyFunctions.h
-#pragma once
-#include <cstdint>
-#include "GeoSharPlusCPP/Core/Macro.h"
-
-extern "C" {
-
-GSP_API bool GSP_CALL my_compute_something(
-    const uint8_t* inBuffer,
-    int inSize,
-    uint8_t** outBuffer,
-    int* outSize);
-
-}  // extern "C"
-```
-
-### Step 2: Implement in C++
-
-Create a new file in `GeoSharPlusCPP/src/Extensions/`:
-
-```cpp
-// MyFunctions.cpp
-#include "GeoSharPlusCPP/Extensions/MyFunctions.h"
-#include "GeoSharPlusCPP/Core/MathTypes.h"
-#include "GeoSharPlusCPP/Serialization/Serializer.h"
-
-namespace GS = GeoSharPlusCPP::Serialization;
-
-extern "C" {
-
-GSP_API bool GSP_CALL my_compute_something(
-    const uint8_t* inBuffer,
-    int inSize,
-    uint8_t** outBuffer,
-    int* outSize) {
-
-  // Your implementation using IGL, Eigen, etc.
-
-  return true;
+GSP_FUNCTION("example.transform_points", in, out) {
+  const auto points = in.f64("P", 3);   // n x 3. The reader rejects a different type or shape.
+  const auto matrix = in.f64("M", 4);
+  if (matrix.rows != 4) {
+    throw gsp::Error("M must have 4 rows, but it has " + std::to_string(matrix.rows));
+  }
+  const auto P = gsp::map(points);      // Eigen views of the input. No copy.
+  const auto M = gsp::map(matrix);
+  Eigen::Map<gsp::RowMatrix<double>> Q(out.alloc_f64("P", points.rows, 3), P.rows(), 3);
+  Q.noalias() = P * M.topLeftCorner<3, 3>().transpose();
+  Q.rowwise() += M.topRightCorner<3, 1>().transpose();
 }
-
-}  // extern "C"
 ```
 
-### Step 3: Add C# P/Invoke Bridge
-
-Create a new file in `GeoSharPlusNET/Extensions/`:
+The call from a Grasshopper component:
 
 ```csharp
-// MyFunctionsBridge.cs
-using System.Runtime.InteropServices;
-
-namespace GSP.Extensions {
-
-public static class MyFunctionsBridge {
-  private const string WinLibName = @"GeoSharPlusCPP.dll";
-  private const string MacLibName = @"libGeoSharPlusCPP.dylib";
-
-  [DllImport(WinLibName, EntryPoint = "my_compute_something",
-             CallingConvention = CallingConvention.Cdecl)]
-  [return: MarshalAs(UnmanagedType.I1)]
-  private static extern bool MyComputeSomethingWin(
-      byte[] inBuffer, int inSize, out IntPtr outBuffer, out int outSize);
-
-  [DllImport(MacLibName, EntryPoint = "my_compute_something",
-             CallingConvention = CallingConvention.Cdecl)]
-  [return: MarshalAs(UnmanagedType.I1)]
-  private static extern bool MyComputeSomethingMac(
-      byte[] inBuffer, int inSize, out IntPtr outBuffer, out int outSize);
-
-  public static bool MyComputeSomething(
-      byte[] inBuffer, int inSize, out IntPtr outBuffer, out int outSize) {
-    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-      return MyComputeSomethingWin(inBuffer, inSize, out outBuffer, out outSize);
-    else
-      return MyComputeSomethingMac(inBuffer, inSize, out outBuffer, out outSize);
-  }
-}
-
-}
+var input = new Bundle().AddPoints("P", points).AddTransform("M", transform);
+Point3d[] moved = Native.Call("example.transform_points", input).GetPoints("P");
 ```
 
-> ⚠️ A C++ `bool` has 1 byte. The default .NET marshalling reads a 4-byte Win32 `BOOL`. Add `[return: MarshalAs(UnmanagedType.I1)]` to every `DllImport` that returns `bool`.
+You do not write `extern "C"`, `DllImport`, marshalling code or code that releases memory.
 
-### Step 4: Create High-Level Wrapper (Optional)
+## What a machine checks
 
-For cleaner API usage, create a wrapper that handles serialization:
+One command runs all checks. It is the definition of done for a change.
 
-```csharp
-// MyFunctionsUtils.cs
-using GSP.Core;
-using GSP.Geometry;
-
-namespace GSP.Extensions {
-
-public static class MyFunctionsUtils {
-  /// <summary>
-  /// Process points using your custom C++ algorithm.
-  /// Works with platform-independent GSP.Geometry.Vec3 types.
-  /// </summary>
-  public static Vec3[]? ProcessPoints(Vec3[] points) {
-    // Serialize input
-    var buffer = Serializer.Serialize(points);
-
-    // Call native function
-    if (!MyFunctionsBridge.MyComputeSomething(buffer, buffer.Length,
-            out IntPtr outPtr, out int outSize))
-      return null;
-
-    // Marshal and deserialize result
-    var resultBuffer = MarshalHelper.CopyAndFree(outPtr, outSize);
-    return Serializer.DeserializeVec3Array(resultBuffer);
-  }
-
-  /// <summary>
-  /// Process Rhino points using your custom C++ algorithm.
-  /// Convenience overload for Rhino users.
-  /// </summary>
-  public static Rhino.Geometry.Point3d[]? ProcessPoints(Rhino.Geometry.Point3d[] points) {
-    var adapter = GSP.Adapters.Rhino.RhinoAdapter.Instance;
-    var gspPoints = adapter.PointsToGSP(points);
-    var result = ProcessPoints(gspPoints);
-    return result != null ? adapter.PointsFromGSP(result) : null;
-  }
-}
-
-}
+```
+python3 core/tools/gsp.py check
 ```
 
-### Step 5: Rebuild
+| Check | What it proves |
+|-------|----------------|
+| `gsp.py verify` | The copy of the core in the plugin is not modified. |
+| Export test | The native library exports only the three `gsp_` functions. On macOS, the library is arm64 with a minimum OS of 12.4. |
+| `Replay` | Each recorded call gives the recorded output on this platform. |
+| `EachFunctionHasACase` | Each native function has one recorded call or more. |
+| `ThreadsGiveTheSameOutput` | Concurrent calls give the recorded output. |
+| `BadInputDoesNotCrash` | A changed input gives a result or an error. It does not stop the process. |
+| `gsp.py check-package` | The package has no assembly that Rhino supplies and no version 1 file. Its native library has the correct name and architecture. |
 
-```bash
-# Rebuild C++ (use windows-release on Windows)
-cd GeoSharPlusCPP
-cmake --build --preset macos-release
+A recorded call is a case file: a small binary file in `tests/cases/` with the input and the output of one call. CI replays the same case files on Windows x64 and on macOS arm64.
 
-# Rebuild C#
-cd ../GeoSharPlusNET
-dotnet build
+The checks have limits:
+
+- A case file records what a function did. It does not prove that the result is correct. A test of yours must assert a result that you know from a different source.
+- No check starts Rhino. The Rhino adapter and the components are compiled but not run.
+
+## Start a plugin
+
+1. Select **Use this template** on GitHub to make your repository.
+2. Delete `core-tests/`. It has the tests of the core, which only the upstream repository needs.
+3. Set `GspNativeName` in `Directory.Build.props` to a name that no other plugin uses. Set the same name in `native/CMakeLists.txt` and in `.github/workflows/ci.yml`.
+4. Run `python3 core/tools/gsp.py check`. All steps must pass before you change code.
+5. Replace the example functions in `native/src/`, the components in `plugin/` and the tests in `tests/` with your own.
+
+[`core/AGENTS.md`](core/AGENTS.md) has the rules and the procedure to add a function. An AI agent must read it first.
+
+## Update the core
+
+A plugin repository holds a copy of `core/`. `gsp.lock` records the version and the hash of each file. Do not edit the copy.
+
+```
+python3 core/tools/gsp.py update --from https://github.com/xarthurx/GeoSharPlus.git --ref v2.0.0
 ```
 
-If you add a new C++ source file, run the configure preset again (`cmake --preset macos-default` or `cmake --preset windows-default`) before you build.
+The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for the new version. It refuses to continue if `core/` has local edits.
 
----
+## Repository layout
 
-## 🧩 How the Native Library Reaches the Demos
+| Path | Content |
+|------|---------|
+| `core/SPEC.md` | The contract: C ABI, bundle format, conventions, case files. |
+| `core/AGENTS.md` | Rules and procedures for agents. |
+| `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp.cpp` and the CMake helper. |
+| `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
+| `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `check-package`, `inspect`. |
+| `core-tests/` | Tests of the core. |
+| `native/`, `plugin/`, `tests/` | The example plugin: five C++ functions, their components and their tests. |
 
-The demo projects do not call PowerShell scripts. MSBuild targets in the `.csproj` files copy the native library to the build output.
+## Requirements
 
-1. The CMake post-build step writes the native library into `cppPrebuild/` at the repository root: `GeoSharPlusCPP.dll` on Windows and `libGeoSharPlusCPP.dylib` on macOS.
-2. The MSBuild targets in `GSPdemoGH` and `GSPdemoConsole` copy that file from `cppPrebuild/` to the output folder of the demo.
-3. The demos run on Windows and macOS.
+- CMake 3.21 or later and a C++20 compiler: Visual Studio 2022 or later on Windows, the Xcode command line tools on macOS
+- .NET 8 SDK
+- Python 3.9 or later
+- Rhino 8, to run a plugin
 
-Build the C++ library first. If `cppPrebuild/` is empty, the demo build has no native library to copy.
+The core has no third-party dependency. The example functions use Eigen: CMake uses an installed Eigen 3, or it downloads Eigen 3.4.0 into the build folder.
 
-If you use the project in your own solution, copy the same MSBuild targets from the demo `.csproj` files.
+Supported platforms are Windows x64 and macOS arm64. Intel Macs are not supported.
 
----
+## Projects
 
-## 🔄 Updating from Upstream Template
+- [IG-Mesh](https://github.com/xarthurx/IG-Mesh) - mesh processing in Grasshopper. It uses version 1.
+- [BeingAliveLanguage](https://beingalivelanguage.arch.ethz.ch) - computational diagrams for living systems. It uses version 1.
 
-When the GeoSharPlus template gets updates, you can sync them:
+## License
 
-```powershell
-# First time: add upstream remote
-git remote add upstream https://github.com/xarthurx/GeoSharPlus.git
-
-# Sync updates
-.\scripts\sync-upstream.ps1
-```
-
-This updates all **upstream files** that are listed in [UPSTREAM_FILES.md](UPSTREAM_FILES.md). It does not change your **Extensions** folders. The script compares your current `HEAD` with `upstream/main`.
-
----
-
-## 🔌 Adding Support for Other CAD Platforms
-
-The library is designed to support multiple CAD platforms through the adapter pattern. To add support for a new CAD platform:
-
-### 1. Create a New Adapter
-
-Create a new folder in `GeoSharPlusNET/Adapters/` (e.g., `AutoCAD/`):
-
-```csharp
-// GeoSharPlusNET/Adapters/AutoCAD/AutoCADAdapter.cs
-using Autodesk.AutoCAD.Geometry;
-using GSP.Geometry;
-
-namespace GSP.Adapters.AutoCAD {
-  public class AutoCADAdapter : IGeometryAdapter<Point3d, Autodesk.AutoCAD.DatabaseServices.Mesh> {
-    public static AutoCADAdapter Instance { get; } = new();
-
-    public Vec3 PointToGSP(Point3d point) => new(point.X, point.Y, point.Z);
-    public Point3d PointFromGSP(Vec3 point) => new(point.X, point.Y, point.Z);
-
-    // Implement other interface methods...
-  }
-}
-```
-
-### 2. Use Your Adapter
-
-```csharp
-var adapter = AutoCADAdapter.Instance;
-var gspPoints = adapter.PointsToGSP(autocadPoints);
-var result = MyUtils.ProcessPoints(gspPoints);
-var autocadResult = adapter.PointsFromGSP(result);
-```
-
-We welcome contributions for adapters to other CAD platforms!
-
----
-
-## 📋 Prerequisites
-
-- **CMake** 3.21+
-- **Ninja** (the CMake presets use it)
-- **vcpkg** with the `VCPKG_ROOT` environment variable set
-- **Visual Studio 2022** or later with the C++ workload (Windows), or Xcode command line tools / Clang (macOS)
-- **.NET 8.0 SDK**
-- **Rhino 8** (only for Grasshopper development)
-
-### vcpkg Dependencies
-
-vcpkg installs these packages from `GeoSharPlusCPP/vcpkg.json`. The `builtin-baseline` pins all ports to vcpkg release 2026.10.16:
-
-| Package     | Version |
-|-------------|---------|
-| Eigen3      | 5.0.1   |
-| libigl      | 2.6.0   |
-| FlatBuffers | 25.2.10 |
-
-> ⚠️ **FlatBuffers version rule:** the vcpkg `flatbuffers` version and the `Google.FlatBuffers` NuGet version must be equal. The `flatc` compiler writes a version check into the generated C++ and C# code, so a different version breaks the build. An `overrides` entry in `vcpkg.json` holds FlatBuffers at 25.2.10, because 25.2.10 is the newest `Google.FlatBuffers` NuGet version. If you change one version, change the other.
-
----
-
-## Used By
-
-- [BeingAliveLanguage](https://beingalivelanguage.arch.ethz.ch) - A Grasshopper plugin to create computational diagrams for living systems
-- [IG-Mesh](https://github.com/xarthurx/IG-Mesh) - A one-stop solution for mesh processing in Grasshopper (for Rhino)
-
----
-
-## 📄 License
-
-MIT License - See [LICENSE](LICENSE) for details.
+MIT License. See [LICENSE](LICENSE).
