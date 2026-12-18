@@ -113,7 +113,9 @@ Examine each of these differences when you compare results with version 1.
 - **Errors.** A version 1 function that failed returned `false`. A version 2
   function gives a message. Change the code that tested for `null` results.
 - **Values that are not finite.** The core rejects NaN and infinity in each
-  `f64` and `f32` input. Add `.any_value()` to the declaration of an input
+  `f64` and `f32` input and output. Add `.any_value()` to the declaration of
+  an output that can have these values, for example a curvature at a
+  degenerate vertex. Add `.any_value()` to the declaration of an input
   that permits them.
 - **Inputs that are not declared.** The core rejects an input array that the
   signature does not have. Send only the declared arrays.

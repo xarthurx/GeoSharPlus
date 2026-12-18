@@ -76,7 +76,10 @@ repository and then run `gsp.py update`.
 | `gsp::input_ragged("groups")` | `groups.values`, `groups.offsets` | `i32`, the rules for the offsets |
 | `gsp::input_mesh()` | `V`, `F` | `V` is `f64` n x 3 and finite. `F` is `i32` with 3 or 4 columns. Each index in `F` is a row of `V`. |
 
-An output has the same declarations with `output` in place of `input`.
+An output has the same declarations with `output` in place of `input`. The
+core validates an output with the same rules as an input. If a function can
+return NaN or an infinity, add `.any_value()` to that output. If not, the call
+fails with the text "the function broke its signature".
 
 Properties that you add to a declaration:
 
