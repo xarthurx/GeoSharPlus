@@ -543,7 +543,7 @@ std::vector<std::string> compile_signature(std::string_view function,
           faults.push_back(declaration_fault(function, "cols has no permitted column count"));
         } else if (param.column_counts.size() > 4) {
           faults.push_back(declaration_fault(function, "cols has more than four permitted column counts"));
-        } else if (std::find(param.column_counts.begin(), param.column_counts.end(), 0) !=
+        } else if (std::find(param.column_counts.begin(), param.column_counts.end(), uint32_t{0}) !=
                    param.column_counts.end()) {
           faults.push_back(declaration_fault(function, "cols contains a zero column count"));
         }

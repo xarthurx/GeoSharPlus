@@ -42,6 +42,10 @@ endfunction()
 add_library(gsp_core_objects OBJECT)
 gsp_add_core(gsp_core_objects)
 gsp_sanitize(gsp_core_objects)
+# A compiler warning in the core is an error here. A plugin compiles the same sources with
+# the same warning level, so the core must give no warning with each supported compiler.
+# CMake 3.24 and later use this property.
+set_target_properties(gsp_core_objects PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 
 # Adds a test executable from the given sources and the object files of the core.
 function(gsp_add_test_executable target)
@@ -49,6 +53,8 @@ function(gsp_add_test_executable target)
   gsp_core_settings(${target})
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   gsp_sanitize(${target})
+  # The tests include the headers of the core, so a warning there is also an error.
+  set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 endfunction()
 
 # The main executable. An argument selects the test cases whose names start with it.
