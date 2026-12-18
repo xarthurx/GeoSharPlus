@@ -1,3 +1,9 @@
+// Tests of the declaration faults of SPEC section 6.
+//
+// Each function of this file has a signature with one declaration fault. A registry with a
+// fault makes each call fail, and the message names all faults. This file is thus its own
+// executable, and one call shows the fault of each function.
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -7,151 +13,152 @@
 
 namespace {
 
-#if GSP_SIGNATURE_FAULT == 5
+// One function with a declaration fault, and the fault text that the registry must report.
+struct FaultCase {
+  const char* function;
+  const char* fault;
+};
+
+std::vector<FaultCase>& fault_cases() {
+  static std::vector<FaultCase> cases;
+  return cases;
+}
+
+struct AddFaultCase {
+  AddFaultCase(const char* function, const char* fault) {
+    fault_cases().push_back({function, fault});
+  }
+};
+
 gsp::Param no_columns() {
   gsp::Param param = gsp::input("A", gsp::f64);
   param.columns_requested = true;
   return param;
 }
-#elif GSP_SIGNATURE_FAULT == 6
+
 gsp::Param too_many_columns() {
   gsp::Param param = gsp::input("A", gsp::f64);
   param.columns_requested = true;
   param.column_counts = {1, 2, 3, 4, 5};
   return param;
 }
-#elif GSP_SIGNATURE_FAULT == 2
+
 gsp::Param long_name() {
   static const std::string name(256, 'x');
   return gsp::input(name.c_str(), gsp::f64);
 }
-#endif
 
+}  // namespace
+
+// Defines the function "test.fault.<ID>" with the given parameters, and records the fault
+// text that its signature must give.
+#define FAULT_CASE(ID, FAULT, ...)                                              \
+  GSP_FUNCTION("test.fault." #ID, in, out, __VA_ARGS__) {}                      \
+  static const AddFaultCase add_fault_case_##ID{"test.fault." #ID, FAULT};
+
+// Array names.
+FAULT_CASE(two_inputs_with_one_name, "two declarations use array \"A\"",
+           gsp::input("A", gsp::f64), gsp::input("A", gsp::i32))
+FAULT_CASE(two_outputs_with_one_name, "two declarations use array \"answer\"",
+           gsp::output_scalar("answer", gsp::i32), gsp::output_scalar("answer", gsp::i32))
+FAULT_CASE(array_with_the_name_of_a_ragged_array,
+           "two declarations use array \"groups.values\"",
+           gsp::input_ragged("groups"), gsp::input("groups.values", gsp::i32))
+FAULT_CASE(empty_name, "array name is empty, too long, or starts with __",
+           gsp::input("", gsp::f64))
+FAULT_CASE(long_name, "array name is empty, too long, or starts with __", long_name())
+FAULT_CASE(reserved_name, "array name is empty, too long, or starts with __",
+           gsp::input("__internal", gsp::f64))
+// Without a name, the arrays would be ".values" and ".offsets".
+FAULT_CASE(ragged_without_a_name, "array name is empty, too long, or starts with __",
+           gsp::input_ragged(""))
+// The byte 0xFF is not valid in UTF-8.
+FAULT_CASE(name_that_is_not_utf8, "array name is not valid UTF-8",
+           gsp::input("bad\xFFname", gsp::f64))
+// A mesh prefix follows the same rule.
+FAULT_CASE(mesh_prefix_that_is_not_utf8, "array name is not valid UTF-8",
+           gsp::output_mesh("\xC3"))
+
+// A property on a parameter to which it does not apply.
+FAULT_CASE(rows_on_a_string, "rows property does not apply to string",
+           gsp::input_string("label").rows(2))
+FAULT_CASE(cols_on_a_string, "cols property does not apply to string",
+           gsp::input_string("text").cols(1))
+FAULT_CASE(rows_of_on_a_scalar, "rows_of or index_of property does not apply to scalar",
+           gsp::input_scalar("A", gsp::f64).rows_of("B"))
+FAULT_CASE(index_of_on_a_scalar, "rows_of or index_of property does not apply to scalar",
+           gsp::input_scalar("A", gsp::f64).index_of("B"))
+FAULT_CASE(any_value_on_a_string,
+           "any_value property does not apply to string with this dtype",
+           gsp::input_string("text").any_value())
+FAULT_CASE(any_value_on_integers,
+           "any_value property does not apply to array with this dtype",
+           gsp::input("A", gsp::i32).any_value())
+FAULT_CASE(triangles_on_an_array, "triangles property does not apply to array",
+           gsp::input_points("V").triangles())
+FAULT_CASE(index_of_on_floats, "index_of requires an i32 or i64 array",
+           gsp::input_points("V"), gsp::input("I", gsp::f64).index_of("V"))
+
+// Column counts.
+FAULT_CASE(no_column_count, "cols has no permitted column count", no_columns())
+FAULT_CASE(five_column_counts, "cols has more than four permitted column counts",
+           too_many_columns())
+FAULT_CASE(zero_column_count, "cols contains a zero column count",
+           gsp::input("A", gsp::f64).cols(0))
+
+// rows_of and index_of of an input.
+FAULT_CASE(input_rows_of_no_array, "rows_of does not name a second input array",
+           gsp::input("A", gsp::f64).rows_of("missing"))
+FAULT_CASE(input_index_of_no_array, "index_of does not name a second input array",
+           gsp::input("A", gsp::i32).index_of("missing"))
+FAULT_CASE(input_rows_of_itself, "rows_of cannot refer to its own array",
+           gsp::input("A", gsp::f64).rows_of("A"))
+FAULT_CASE(input_index_of_itself, "index_of cannot refer to its own array",
+           gsp::input("I", gsp::i32).index_of("I"))
+FAULT_CASE(input_rows_of_an_optional_array, "rows_of target is optional",
+           gsp::input_points("V").optional(), gsp::input("S", gsp::f64).rows_of("V"))
+FAULT_CASE(input_index_of_an_optional_array, "index_of target is optional",
+           gsp::input_points("V").optional(), gsp::input("I", gsp::i32).index_of("V"))
+
+// rows_of and index_of of an output.
+FAULT_CASE(output_rows_of_no_array, "rows_of does not name a second array",
+           gsp::output("S", gsp::f64).rows_of("missing"))
+FAULT_CASE(output_index_of_no_array, "index_of does not name a second array",
+           gsp::output("I", gsp::i32).index_of("missing"))
+FAULT_CASE(output_rows_of_itself, "rows_of cannot refer to its own array",
+           gsp::output("S", gsp::f64).rows_of("S"))
+FAULT_CASE(output_index_of_itself, "index_of cannot refer to its own array",
+           gsp::output("I", gsp::i32).index_of("I"))
+FAULT_CASE(output_rows_of_an_optional_array, "rows_of target is optional",
+           gsp::output("S", gsp::f64).rows_of("V"), gsp::output_points("V").optional())
+FAULT_CASE(output_index_of_an_optional_array, "index_of target is optional",
+           gsp::output("I", gsp::i32).index_of("V"), gsp::output_points("V").optional())
+
+TEST_CASE("signature_fault.each_declaration_fault_is_a_registry_fault") {
+  CHECK_EQ(fault_cases().size(), size_t{32});
+
+  // Each call fails, also a call of a built-in function.
+  const support::Result result = support::call("gsp.list");
+  CHECK_EQ(result.status, 4);
+  const std::string text = result.text();
+  CHECK(text.starts_with("the native library has a registration fault: "));
+
+  for (const FaultCase& fault_case : fault_cases()) {
+    const std::string expected = std::string("function \"") + fault_case.function +
+                                 "\" has a declaration fault: " + fault_case.fault;
+    if (text.find(expected) == std::string::npos) {
+      // The check below fails. This line names the case in the test output.
+      std::fprintf(stderr, "missing fault: %s\n", expected.c_str());
+    }
+    CHECK(text.find(expected) != std::string::npos);
+  }
 }
 
-#if GSP_SIGNATURE_FAULT == 0
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::input("A", gsp::f64),
-             gsp::input("A", gsp::i32)) {}
-#define EXPECTED_FAULT "two declarations use array \"A\""
-#elif GSP_SIGNATURE_FAULT == 1
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("", gsp::f64)) {}
-#define EXPECTED_FAULT "array name is empty, too long, or starts with __"
-#elif GSP_SIGNATURE_FAULT == 2
-GSP_FUNCTION("test.signature_fault", in, out, long_name()) {}
-#define EXPECTED_FAULT "array name is empty, too long, or starts with __"
-#elif GSP_SIGNATURE_FAULT == 3
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("__internal", gsp::f64)) {}
-#define EXPECTED_FAULT "array name is empty, too long, or starts with __"
-#elif GSP_SIGNATURE_FAULT == 4
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_string("label").rows(2)) {}
-#define EXPECTED_FAULT "rows property does not apply to string"
-#elif GSP_SIGNATURE_FAULT == 5
-GSP_FUNCTION("test.signature_fault", in, out, no_columns()) {}
-#define EXPECTED_FAULT "cols has no permitted column count"
-#elif GSP_SIGNATURE_FAULT == 6
-GSP_FUNCTION("test.signature_fault", in, out, too_many_columns()) {}
-#define EXPECTED_FAULT "cols has more than four permitted column counts"
-#elif GSP_SIGNATURE_FAULT == 7
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("A", gsp::f64).cols(0)) {}
-#define EXPECTED_FAULT "cols contains a zero column count"
-#elif GSP_SIGNATURE_FAULT == 8
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("A", gsp::f64).rows_of("missing")) {}
-#define EXPECTED_FAULT "rows_of does not name a second input array"
-#elif GSP_SIGNATURE_FAULT == 9
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("A", gsp::i32).index_of("missing")) {}
-#define EXPECTED_FAULT "index_of does not name a second input array"
-#elif GSP_SIGNATURE_FAULT == 10
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::input_points("V"),
-             gsp::input("I", gsp::f64).index_of("V")) {}
-#define EXPECTED_FAULT "index_of requires an i32 or i64 array"
-#elif GSP_SIGNATURE_FAULT == 11
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::input_points("V").optional(),
-             gsp::input("S", gsp::f64).rows_of("V")) {}
-#define EXPECTED_FAULT "rows_of target is optional"
-#elif GSP_SIGNATURE_FAULT == 12
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("A", gsp::f64).rows_of("A")) {}
-#define EXPECTED_FAULT "rows_of cannot refer to its own array"
-#elif GSP_SIGNATURE_FAULT == 13
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::input_ragged("groups"),
-             gsp::input("groups.values", gsp::i32)) {}
-#define EXPECTED_FAULT "two declarations use array \"groups.values\""
-#elif GSP_SIGNATURE_FAULT == 14
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_string("text").cols(1)) {}
-#define EXPECTED_FAULT "cols property does not apply to string"
-#elif GSP_SIGNATURE_FAULT == 15
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_scalar("A", gsp::f64).rows_of("B")) {}
-#define EXPECTED_FAULT "rows_of or index_of property does not apply to scalar"
-#elif GSP_SIGNATURE_FAULT == 16
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_scalar("A", gsp::f64).index_of("B")) {}
-#define EXPECTED_FAULT "rows_of or index_of property does not apply to scalar"
-#elif GSP_SIGNATURE_FAULT == 17
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_string("text").any_value()) {}
-#define EXPECTED_FAULT "any_value property does not apply to string with this dtype"
-#elif GSP_SIGNATURE_FAULT == 18
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("A", gsp::i32).any_value()) {}
-#define EXPECTED_FAULT "any_value property does not apply to array with this dtype"
-#elif GSP_SIGNATURE_FAULT == 19
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_points("V").triangles()) {}
-#define EXPECTED_FAULT "triangles property does not apply to array"
-#elif GSP_SIGNATURE_FAULT == 20
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("I", gsp::i32).index_of("I")) {}
-#define EXPECTED_FAULT "index_of cannot refer to its own array"
-#elif GSP_SIGNATURE_FAULT == 21
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::input_points("V").optional(),
-             gsp::input("I", gsp::i32).index_of("V")) {}
-#define EXPECTED_FAULT "index_of target is optional"
-#elif GSP_SIGNATURE_FAULT == 22
-GSP_FUNCTION("test.signature_fault", in, out, gsp::output("S", gsp::f64).rows_of("missing")) {}
-#define EXPECTED_FAULT "rows_of does not name a second array"
-#elif GSP_SIGNATURE_FAULT == 23
-GSP_FUNCTION("test.signature_fault", in, out, gsp::output("I", gsp::i32).index_of("missing")) {}
-#define EXPECTED_FAULT "index_of does not name a second array"
-#elif GSP_SIGNATURE_FAULT == 24
-GSP_FUNCTION("test.signature_fault", in, out, gsp::output("S", gsp::f64).rows_of("S")) {}
-#define EXPECTED_FAULT "rows_of cannot refer to its own array"
-#elif GSP_SIGNATURE_FAULT == 25
-GSP_FUNCTION("test.signature_fault", in, out, gsp::output("I", gsp::i32).index_of("I")) {}
-#define EXPECTED_FAULT "index_of cannot refer to its own array"
-#elif GSP_SIGNATURE_FAULT == 26
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::output("S", gsp::f64).rows_of("V"),
-             gsp::output_points("V").optional()) {}
-#define EXPECTED_FAULT "rows_of target is optional"
-#elif GSP_SIGNATURE_FAULT == 27
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::output("I", gsp::i32).index_of("V"),
-             gsp::output_points("V").optional()) {}
-#define EXPECTED_FAULT "index_of target is optional"
-#elif GSP_SIGNATURE_FAULT == 28
-GSP_FUNCTION("test.signature_fault", in, out,
-             gsp::output_scalar("answer", gsp::i32),
-             gsp::output_scalar("answer", gsp::i32)) {}
-#define EXPECTED_FAULT "two declarations use array \"answer\""
-#elif GSP_SIGNATURE_FAULT == 29
-// Without a name, the arrays would be ".values" and ".offsets".
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input_ragged("")) {}
-#define EXPECTED_FAULT "array name is empty, too long, or starts with __"
-#elif GSP_SIGNATURE_FAULT == 30
-// The byte 0xFF is not valid in UTF-8.
-GSP_FUNCTION("test.signature_fault", in, out, gsp::input("bad\xFFname", gsp::f64)) {}
-#define EXPECTED_FAULT "array name is not valid UTF-8"
-#elif GSP_SIGNATURE_FAULT == 31
-// A mesh prefix follows the same rule.
-GSP_FUNCTION("test.signature_fault", in, out, gsp::output_mesh("\xC3")) {}
-#define EXPECTED_FAULT "array name is not valid UTF-8"
-#endif
-
-TEST_CASE("signature_fault.is_a_registry_fault") {
-  const support::Result result = support::call("test.signature_fault");
+TEST_CASE("signature_fault.a_function_with_a_fault_is_not_called") {
+  // The same message, with each function name. No function with a fault runs.
+  const support::Result result = support::call("test.fault.empty_name");
   CHECK_EQ(result.status, 4);
   CHECK(result.text().starts_with("the native library has a registration fault: "));
-  CHECK(result.text().find("function \"test.signature_fault\"") != std::string::npos);
-  CHECK(result.text().find(EXPECTED_FAULT) != std::string::npos);
 }
 
 int main(int argc, char** argv) {

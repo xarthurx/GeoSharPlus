@@ -23,6 +23,9 @@ jobs:
   check:
     name: Check (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    # The checks take some minutes. A step that does not end must not use a runner for
+    # hours: the default limit of a job is 6 hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +72,7 @@ jobs:
     name: Package for Windows and macOS
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v7

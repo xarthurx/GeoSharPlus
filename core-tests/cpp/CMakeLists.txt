@@ -23,18 +23,32 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/../../native/cmake/FindOrFetchEigen.cmake)
 find_package(Threads REQUIRED)
 
-# Adds a test executable. The core source is a part of each executable, so a test calls
-# gsp_call as a normal function.
-function(gsp_add_test_executable target)
-  add_executable(${target} ${ARGN})
-  gsp_add_core(${target})
-  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# Adds the sanitizers to a target if GSP_SANITIZE is on.
+function(gsp_sanitize target)
   if(GSP_SANITIZE AND NOT MSVC)
     # -fno-sanitize-recover makes each report of a sanitizer stop the test.
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g)
-    target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    get_target_property(type ${target} TYPE)
+    if(NOT type STREQUAL "OBJECT_LIBRARY")
+      target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
   endif()
+endfunction()
+
+# The core is compiled one time, into object files. Each test executable links these
+# object files, so a test calls gsp_call as a normal function. An object library is not an
+# archive: the linker keeps each object file.
+add_library(gsp_core_objects OBJECT)
+gsp_add_core(gsp_core_objects)
+gsp_sanitize(gsp_core_objects)
+
+# Adds a test executable from the given sources and the object files of the core.
+function(gsp_add_test_executable target)
+  add_executable(${target} ${ARGN} $<TARGET_OBJECTS:gsp_core_objects>)
+  gsp_core_settings(${target})
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  gsp_sanitize(${target})
 endfunction()
 
 # The main executable. An argument selects the test cases whose names start with it.
@@ -71,11 +85,9 @@ gsp_add_test_executable(gsp_cache_tests test_cache.cpp)
 target_link_libraries(gsp_cache_tests PRIVATE Threads::Threads)
 add_test(NAME core.cache COMMAND gsp_cache_tests)
 
-foreach(fault RANGE 0 31)
-  set(target "gsp_signature_fault_${fault}")
-  gsp_add_test_executable(${target} test_signature_fault.cpp)
-  target_compile_definitions(${target} PRIVATE "GSP_SIGNATURE_FAULT=${fault}")
-  add_test(NAME "core.signature_fault_${fault}" COMMAND ${target})
-endforeach()
+# Each function of this file has a signature with one declaration fault. The registry
+# reports all faults in one message, so one executable has all these functions.
+gsp_add_test_executable(gsp_signature_fault_tests test_signature_fault.cpp)
+add_test(NAME core.signature_faults COMMAND gsp_signature_fault_tests)
 
 set_tests_properties(core.fuzz core.threads PROPERTIES TIMEOUT 600)

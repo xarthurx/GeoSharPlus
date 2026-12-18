@@ -126,7 +126,8 @@ class RecordVariableTests(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("== step 1/", result.stdout)
 
-    def test_the_build_steps_use_all_processors(self) -> None:
+    def test_the_build_steps_give_a_job_count(self) -> None:
+        # "--parallel" without a number is "make -j" with a Makefile generator: no limit.
         make_core(self.tmp, "2.0.0")
         write_files(
             self.tmp,
@@ -139,7 +140,8 @@ class RecordVariableTests(TempDirTest):
         ]
         self.assertEqual(len(build_lines), 2, result.stdout)
         for line in build_lines:
-            self.assertTrue(line.endswith("--parallel"), line)
+            self.assertRegex(line, r" --parallel [1-9][0-9]*$")
+        self.assertEqual(gsp.build_jobs(), str(os.cpu_count() or 1))
 
 
 class InterruptedCallTests(TempDirTest):

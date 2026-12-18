@@ -1218,6 +1218,16 @@ def cmd_interface(args: argparse.Namespace) -> int:
     return 0
 
 
+def build_jobs() -> str:
+    """Return the number of parallel build jobs: the processor count.
+
+    The build steps must give a number. Without a number, "cmake --build --parallel"
+    runs "make -j" with a Makefile generator. That command has no limit: it starts all
+    compile commands at the same time, and a machine with little memory stops for hours.
+    """
+    return str(os.cpu_count() or 1)
+
+
 def check_steps(root: Path) -> list[Step]:
     """Return the steps of the check command: title, command and working directory.
 
@@ -1258,7 +1268,15 @@ def check_steps(root: Path) -> list[Step]:
             ),
             (
                 "core tests, C++: build",
-                ["cmake", "--build", build, "--config", "Release", "--parallel"],
+                [
+                    "cmake",
+                    "--build",
+                    build,
+                    "--config",
+                    "Release",
+                    "--parallel",
+                    build_jobs(),
+                ],
                 root,
             ),
             (
@@ -1273,7 +1291,7 @@ def check_steps(root: Path) -> list[Step]:
         ("native library: configure", ["cmake", "--preset", preset], native),
         (
             "native library: build",
-            ["cmake", "--build", "--preset", preset, "--parallel"],
+            ["cmake", "--build", "--preset", preset, "--parallel", build_jobs()],
             native,
         ),
         ("native library: exports", ["ctest", "--preset", preset], native),

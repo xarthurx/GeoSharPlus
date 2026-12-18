@@ -53,17 +53,11 @@ set(GSP_ARTIFACTS_DIR "${_gsp_artifacts}" CACHE PATH
   "The folder that receives the native library.")
 unset(_gsp_artifacts)
 
-# gsp_add_core(<target>)
+# gsp_core_settings(<target>)
 #
-# Adds the core to a target: its C++ sources, the include folder, C++20, the warnings and
-# the version definition. gsp_add_native calls this function. Call it directly for tests.
-function(gsp_add_core target)
-  target_sources(${target} PRIVATE
-    "${GSP_CORE_DIR}/cpp/src/bundle.cpp"
-    "${GSP_CORE_DIR}/cpp/src/cache.cpp"
-    "${GSP_CORE_DIR}/cpp/src/gsp.cpp"
-    "${GSP_CORE_DIR}/cpp/src/signature.cpp"
-    "${GSP_CORE_DIR}/cpp/src/validation.cpp")
+# Gives a target the settings of the core: the include folder, C++20, the warnings and the
+# version definition. It adds no source file. gsp_add_core calls this function.
+function(gsp_core_settings target)
   target_include_directories(${target} PRIVATE "${GSP_CORE_DIR}/cpp/include")
   target_compile_definitions(${target} PRIVATE "GSP_CORE_VERSION=\"${GSP_CORE_VERSION}\"")
   set_target_properties(${target} PROPERTIES
@@ -75,6 +69,31 @@ function(gsp_add_core target)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra)
   endif()
+endfunction()
+
+# gsp_add_core(<target>)
+#
+# Adds the core to a target: its C++ sources and the settings of gsp_core_settings.
+# gsp_add_native calls this function. Call it directly for a test executable.
+#
+# A project with many test executables can compile the core one time:
+#
+#   add_library(my_core OBJECT)
+#   gsp_add_core(my_core)
+#   add_executable(my_test my_test.cpp $<TARGET_OBJECTS:my_core>)
+#   gsp_core_settings(my_test)
+#
+# Use an OBJECT library for that, not a STATIC library. The linker takes from a static
+# library only the object files that other code refers to. It would not take the object
+# file with gsp_call, and it would not take an object file that only registers functions.
+function(gsp_add_core target)
+  gsp_core_settings(${target})
+  target_sources(${target} PRIVATE
+    "${GSP_CORE_DIR}/cpp/src/bundle.cpp"
+    "${GSP_CORE_DIR}/cpp/src/cache.cpp"
+    "${GSP_CORE_DIR}/cpp/src/gsp.cpp"
+    "${GSP_CORE_DIR}/cpp/src/signature.cpp"
+    "${GSP_CORE_DIR}/cpp/src/validation.cpp")
 endfunction()
 
 # gsp_add_native(<target> SOURCES <file>...)
