@@ -24,7 +24,7 @@ example plugin that uses the core.
 | `core-tests/` | Tests of the core. Only this repository has them.              |
 | `native/`     | Example plugin: C++ functions.                                 |
 | `plugin/`     | Example plugin: Grasshopper components.                        |
-| `tests/`      | Example plugin: tests and case files.                          |
+| `tests/`      | Example plugin: tests, case files and the Rhino test.          |
 | `gsp.lock`    | The version and the hashes of `core/`.                         |
 | `INTERFACE.md` | The signatures of the example functions. The tool writes it.  |
 
@@ -47,7 +47,10 @@ Only this repository changes `core/`. A plugin repository gets the change with
 
 ## Limits of this machine check
 
-- The acceptance command does not start Rhino. The Rhino adapter in
-  `core/cs/Rhino/` and the components in `plugin/` are compiled but not run.
+- The acceptance command does not start Rhino. It compiles the Rhino adapter
+  in `core/cs/Rhino/` and the components in `plugin/`, and it does not run
+  them. The Rhino test runs them: `python3 core/tools/gsp_rhino.py`, with
+  Rhino 8 open. `core/AGENTS.md` has the procedure. Run it on Windows and on
+  macOS before a release.
 - Each platform runs its own build. CI runs the command on Windows x64 and on
   macOS arm64.

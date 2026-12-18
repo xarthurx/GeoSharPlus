@@ -89,7 +89,19 @@ The checks have limits:
 
 - A case file records what a function did. It does not prove that the result is correct. A test of yours must assert a result that you know from a different source.
 - The name of an array is a string. A wrong name is an error at the first call, not at compile time.
-- No check starts Rhino. The Rhino adapter and the components are compiled but not run.
+- `gsp.py check` does not start Rhino. It compiles the Rhino adapter and the components, and it does not run them. The Rhino test runs them.
+
+## The Rhino test
+
+A second command runs the plugin in Rhino 8. Rhino must be open.
+
+```
+python3 core/tools/gsp_rhino.py
+```
+
+Rhino runs `tests/rhino_smoke.py`. The script loads the build from `artifacts/plugin/`, solves each component in a Grasshopper document that is not shown, and compares the outputs with known values. You can build the plugin again and run the test again without a restart of Rhino.
+
+Save your work in Rhino first: native code with a defect can stop Rhino. CI does not run this test, because the CI machines have no Rhino. Run it on Windows and on macOS before a release.
 
 ## Start a plugin
 
@@ -120,8 +132,9 @@ The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for
 | `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp/cache.h`, the sources and the CMake helper. |
 | `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
 | `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
+| `core/tools/gsp_rhino.py` | Runs the Rhino test in the Rhino 8 that is open. `rhino_harness.py` is its part that runs in Rhino. |
 | `core-tests/` | Tests of the core. |
-| `native/`, `plugin/`, `tests/` | The example plugin: seven C++ functions, their components and their tests. |
+| `native/`, `plugin/`, `tests/` | The example plugin: seven C++ functions, their components, their tests and the Rhino test. |
 | `INTERFACE.md` | The signatures of the functions of the example plugin. |
 
 ## Requirements
