@@ -1,0 +1,552 @@
+"""GeoSharPlus core: helpers for a test script that runs inside Rhino 8.
+
+Rhino runs the test script of a plugin, for example tests/rhino_smoke.py. That script
+imports this module. core/tools/gsp_rhino.py starts the script from a terminal and prints
+the report.
+
+This module does these things:
+
+- It loads the built plugin from artifacts/plugin/ into Rhino.
+- It makes the Grasshopper components of the plugin and solves them in a Grasshopper
+  document that is not shown.
+- It writes the report to artifacts/rhino-test/report.txt.
+
+The module loads a copy of the plugin into its own assembly load context. Thus you can test
+a new build without a restart of Rhino, and the test adds nothing to the Grasshopper ribbon.
+The test does not use the plugin loader of Grasshopper.
+
+The script language is Python 3 of Rhino 8 (CPython with Python.NET).
+"""
+
+import hashlib
+import os
+import shutil
+import tempfile
+import time
+
+import clr
+import Rhino
+import System
+
+clr.AddReference("Grasshopper")
+import Grasshopper
+from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
+from Grasshopper.Kernel import Parameters as gh_params
+from Grasshopper.Kernel import Types as gh_types
+from System.Reflection import BindingFlags
+from System.Runtime.Loader import AssemblyLoadContext
+
+BINARY_SUFFIXES = (".gha", ".dll", ".dylib")
+ALL_MEMBERS = (
+    BindingFlags.Public
+    | BindingFlags.NonPublic
+    | BindingFlags.Static
+    | BindingFlags.Instance
+)
+
+
+def expect(condition, text):
+    """Fail the test with the text if the condition is false."""
+    if not condition:
+        raise AssertionError(text)
+
+
+def expect_equal(actual, expected, what):
+    """Fail the test if the two values are not equal."""
+    if actual != expected:
+        raise AssertionError(f"{what} is {actual!r}, but the test expects {expected!r}")
+
+
+def expect_close(actual, expected, what, tolerance=1e-12):
+    """Fail the test if the two numbers differ by more than the tolerance."""
+    if not abs(actual - expected) <= tolerance:
+        raise AssertionError(f"{what} is {actual!r}, but the test expects {expected!r}")
+
+
+def expect_point(actual, expected, what, tolerance=1e-12):
+    """Fail the test if a Point3d or a Vector3d is not at the expected (x, y, z)."""
+    for axis, value in zip("XYZ", expected):
+        expect_close(getattr(actual, axis), value, what + "." + axis, tolerance)
+
+
+def make_mesh(vertices, faces):
+    """Return a Rhino mesh with double-precision vertices.
+
+    A vertex is (x, y, z). A face has 3 or 4 vertex indices.
+    """
+    mesh = Rhino.Geometry.Mesh()
+    mesh.Vertices.UseDoublePrecisionVertices = True
+    for x, y, z in vertices:
+        mesh.Vertices.Add(Rhino.Geometry.Point3d(float(x), float(y), float(z)))
+    for face in faces:
+        mesh.Faces.AddFace(*face)
+    return mesh
+
+
+def _message(error):
+    """Return the message of an exception as one line."""
+    inner = getattr(error, "InnerException", None)
+    while inner is not None:
+        error = inner
+        inner = getattr(error, "InnerException", None)
+    text = getattr(error, "Message", None) or str(error)
+    kind = type(error).__name__
+    text = " ".join(str(text).split())
+    return text if isinstance(error, AssertionError) else kind + ": " + text
+
+
+class Report:
+    """Collects the result of each test and writes artifacts/rhino-test/report.txt."""
+
+    def __init__(self, root):
+        self.folder = os.path.join(root, "artifacts", "rhino-test")
+        os.makedirs(self.folder, exist_ok=True)
+        self.path = os.path.join(self.folder, "report.txt")
+        self.progress_path = os.path.join(self.folder, "progress.txt")
+        self.lines = []
+        self.tests = 0
+        self.failures = 0
+        runtime = System.Runtime.InteropServices.RuntimeInformation
+        self.info("rhino: " + str(Rhino.RhinoApp.Version))
+        self.info("runtime: " + str(runtime.FrameworkDescription))
+        self.info(f"system: {runtime.OSDescription}, {runtime.ProcessArchitecture}")
+
+    def info(self, text):
+        """Add one line of information to the report."""
+        self.lines.append(text)
+
+    def run(self, name, test):
+        """Run one test: a function without parameters that raises an exception to fail."""
+        self.tests += 1
+        # If native code stops Rhino, this file names the test that was in progress.
+        self._progress("in progress: " + name)
+        try:
+            test()
+        except Exception as error:  # noqa: BLE001
+            self.failures += 1
+            self.lines.append(f"FAIL  {name}: {_message(error)}")
+        else:
+            self.lines.append("ok    " + name)
+
+    def finish(self):
+        """Write the report. The last line is the result."""
+        passed = self.tests > 0 and self.failures == 0
+        verdict = "PASS" if passed else "FAIL"
+        self.lines.append(
+            f"RESULT: {verdict} ({self.tests} tests, {self.failures} failed)"
+        )
+        temporary = self.path + ".tmp"
+        with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("\n".join(self.lines) + "\n")
+        os.replace(temporary, self.path)
+        self._progress("finished")
+        return passed
+
+    def _progress(self, text):
+        with open(self.progress_path, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+class Solution:
+    """The result of one solved component."""
+
+    def __init__(self, outputs, errors, warnings):
+        self.outputs = outputs
+        self.errors = errors
+        self.warnings = warnings
+
+    def branches(self, index):
+        """Return the data of one output: a list of branches, and each branch is a list."""
+        return self.outputs[index]
+
+    def values(self, index):
+        """Return all values of one output, branch after branch."""
+        return [value for branch in self.outputs[index] for value in branch]
+
+    def value(self, index):
+        """Return the value of an output that has exactly one value."""
+        values = self.values(index)
+        expect(
+            len(values) == 1,
+            f"output {index} has {len(values)} values, but the test expects 1",
+        )
+        return values[0]
+
+    def expect_no_messages(self):
+        """Fail the test if the component has an error or a warning."""
+        expect(
+            not self.errors, "the component has the error: " + "; ".join(self.errors)
+        )
+        expect(
+            not self.warnings,
+            "the component has the warning: " + "; ".join(self.warnings),
+        )
+
+
+class Plugin:
+    """The built plugin, loaded into Rhino from a copy of artifacts/plugin/."""
+
+    def __init__(self, root, report):
+        self.root = root
+        package = os.path.join(root, "artifacts", "plugin")
+        if not os.path.isdir(package):
+            raise RuntimeError(
+                package
+                + " does not exist. Build the plugin first: python3 core/tools/gsp.py check"
+            )
+        names = sorted(
+            n for n in os.listdir(package) if n.lower().endswith(BINARY_SUFFIXES)
+        )
+        plugins = [n for n in names if n.lower().endswith(".gha")]
+        if len(plugins) != 1:
+            raise RuntimeError(
+                f"{package} must have exactly one .gha file, but it has {len(plugins)}"
+            )
+
+        # The folder name has a hash of the files. A new build thus gets a new folder, and
+        # Rhino loads its native library as a new library.
+        digest = hashlib.sha256()
+        for name in names:
+            digest.update(name.encode("utf-8"))
+            with open(os.path.join(package, name), "rb") as stream:
+                digest.update(stream.read())
+        build = digest.hexdigest()[:16]
+        self.folder = os.path.join(tempfile.gettempdir(), "gsp-rhino-test", build)
+        if not os.path.isdir(self.folder):
+            staging = f"{self.folder}.{os.getpid()}.tmp"
+            shutil.rmtree(staging, ignore_errors=True)
+            os.makedirs(staging)
+            for name in names:
+                shutil.copy2(os.path.join(package, name), os.path.join(staging, name))
+            os.replace(staging, self.folder)
+
+        self.path = os.path.join(self.folder, plugins[0])
+        # Each run gets a new context, so each run gets new static data of the plugin.
+        self.context = AssemblyLoadContext(
+            f"gsp-rhino-test-{build}-{time.time()!r}", False
+        )
+        self.assembly = self.context.LoadFromAssemblyPath(self.path)
+        report.info(f"plugin: {plugins[0]}, build {build}")
+        report.info("loaded from: " + self.folder)
+
+    # ----------------------------------------------------------------- reflection
+
+    def types(self):
+        """Return all types of the plugin assembly."""
+        return list(self.assembly.GetTypes())
+
+    def find_type(self, name):
+        """Return a type by its full name, or by its name without the namespace."""
+        found = self.assembly.GetType(name)
+        if found is not None:
+            return found
+        matches = [t for t in self.types() if t.Name == name]
+        if len(matches) != 1:
+            raise RuntimeError(
+                f"the plugin has {len(matches)} types with the name {name}"
+            )
+        return matches[0]
+
+    def call_static(self, type_name, method, *arguments):
+        """Call a static method of a type that is not public. Give strings and objects only."""
+        owner = self.find_type(type_name)
+        candidates = [
+            m
+            for m in owner.GetMethods(ALL_MEMBERS)
+            if m.Name == method
+            and m.IsStatic
+            and m.GetParameters().Length == len(arguments)
+        ]
+        if len(candidates) != 1:
+            raise RuntimeError(
+                f"{type_name} has {len(candidates)} static methods {method} "
+                f"with {len(arguments)} parameters"
+            )
+        return candidates[0].Invoke(None, System.Array[System.Object](list(arguments)))
+
+    @staticmethod
+    def get(target, name):
+        """Read a property of an object whose type is not public."""
+        return target.GetType().GetProperty(name, ALL_MEMBERS).GetValue(target)
+
+    def native_function_names(self):
+        """Return the names of all native functions."""
+        return [str(name) for name in self.call_static("Gsp.Native", "Functions")]
+
+    # ----------------------------------------------------------------- components
+
+    def component_types(self):
+        """Return each component class that Grasshopper would show."""
+        base = clr.GetClrType(Grasshopper.Kernel.GH_Component)
+        return [
+            t
+            for t in self.types()
+            if base.IsAssignableFrom(t) and t.IsPublic and not t.IsAbstract
+        ]
+
+    def solve(self, component, inputs):
+        """Solve one component in a Grasshopper document that is not shown.
+
+        `component` is the class name. `inputs` has one item for each input parameter, in
+        their sequence: a value, a list of values, or None for an input without data. A
+        value is a bool, an int, a float, a str, a Mesh, a Point3d or a Transform.
+        """
+        instance = System.Activator.CreateInstance(self.find_type(component))
+        document = GH_Document()
+        try:
+            document.AddObject(instance, False)
+            targets = instance.Params.Input
+            if len(inputs) > targets.Count:
+                raise RuntimeError(
+                    f"{component} has {targets.Count} inputs, "
+                    f"but the test gives {len(inputs)}"
+                )
+            for index, values in enumerate(inputs):
+                if values is None:
+                    continue
+                source = _source_parameter(values)
+                document.AddObject(source, False)
+                targets[index].AddSource(source)
+            # A new document is not enabled, and a document that is not enabled does not solve.
+            document.Enabled = True
+            document.NewSolution(True, GH_SolutionMode.Silent)
+            errors = [
+                str(m) for m in instance.RuntimeMessages(GH_RuntimeMessageLevel.Error)
+            ]
+            warnings = [
+                str(m) for m in instance.RuntimeMessages(GH_RuntimeMessageLevel.Warning)
+            ]
+            outputs = [
+                _branches(parameter.VolatileData)
+                for parameter in instance.Params.Output
+            ]
+            return Solution(outputs, errors, warnings)
+        finally:
+            document.Dispose()
+
+    # ----------------------------------------------------------------- standard tests
+
+    def check_native_library(self, report):
+        """Test: the native library loads in Rhino, and its core has the version of core/VERSION."""
+        native = self.find_type("Gsp.Native")
+        path = str(native.GetProperty("LibraryPath", ALL_MEMBERS).GetValue(None))
+        report.info("native library: " + path)
+        expect(
+            os.path.realpath(os.path.dirname(path)) == os.path.realpath(self.folder),
+            f"the native library is {path}, but the test expects a file in {self.folder}",
+        )
+        version = str(self.call_static("Gsp.Native", "CoreVersion"))
+        with open(
+            os.path.join(self.root, "core", "VERSION"), encoding="utf-8"
+        ) as stream:
+            expect_equal(
+                version, stream.read().strip(), "the core version of the native library"
+            )
+        names = self.native_function_names()
+        report.info(f"native functions: {len(names)}")
+        expect(
+            "gsp.describe" in names, "the native library has no function gsp.describe"
+        )
+        expect(
+            any(not name.startswith("gsp.") for name in names),
+            "the native library has no function of the plugin",
+        )
+
+    def check_components(self, report):
+        """Test: Grasshopper can make each component, and each component has complete data."""
+        problems = []
+        server = Grasshopper.Instances.ComponentServer
+        info_base = clr.GetClrType(Grasshopper.Kernel.GH_AssemblyInfo)
+        infos = [
+            t
+            for t in self.types()
+            if info_base.IsAssignableFrom(t) and not t.IsAbstract
+        ]
+        if len(infos) != 1:
+            problems.append(
+                f"the plugin has {len(infos)} GH_AssemblyInfo classes, but it must have 1"
+            )
+        for info_type in infos:
+            info = System.Activator.CreateInstance(info_type)
+            if not str(info.Name):
+                problems.append(info_type.Name + " has no name")
+            if info.Id == System.Guid.Empty:
+                problems.append(info_type.Name + " has an empty Id")
+            if not str(info.Version or "").strip():
+                problems.append(info_type.Name + " has an empty Version")
+
+        components = self.component_types()
+        report.info(f"components: {len(components)}")
+        if not components:
+            problems.append("the plugin has no public component class")
+        seen = {}
+        for component_type in components:
+            name = str(component_type.Name)
+            if component_type.GetConstructor(System.Type.EmptyTypes) is None:
+                problems.append(name + " has no public constructor without parameters")
+                continue
+            instance = System.Activator.CreateInstance(component_type)
+            for field in ("Name", "NickName", "Description", "Category", "SubCategory"):
+                if not str(getattr(instance, field) or "").strip():
+                    problems.append(f"{name} has an empty {field}")
+            guid = instance.ComponentGuid
+            if guid == System.Guid.Empty:
+                problems.append(name + " has an empty ComponentGuid")
+            elif str(guid) in seen:
+                problems.append(
+                    f"{name} and {seen[str(guid)]} have the same ComponentGuid"
+                )
+            seen[str(guid)] = name
+            # A component of a different plugin in this Rhino can have the same identifier.
+            proxy = server.EmitObjectProxy(guid)
+            if proxy is not None:
+                library = server.FindAssemblyByObject(guid)
+                other = (
+                    str(library.Name) if library is not None else "a different plugin"
+                )
+                if library is None or str(library.Name) != str(
+                    self.assembly.GetName().Name
+                ):
+                    problems.append(
+                        f"{name} has the ComponentGuid of a component of {other} in this Rhino"
+                    )
+            for parameter in list(instance.Params.Input) + list(instance.Params.Output):
+                if (
+                    not str(parameter.Name or "").strip()
+                    or not str(parameter.NickName or "").strip()
+                ):
+                    problems.append(name + " has a parameter without a name")
+        expect(not problems, "; ".join(problems))
+
+    def check_mesh_adapter(self, report):
+        """Test: a mesh keeps its vertices, their sequence and its faces in AddMesh and GetMesh."""
+        if self.assembly.GetType("Gsp.BundleRhinoExtensions") is None:
+            raise AssertionError(
+                "the plugin does not have the Rhino adapter. Set GspRhino to true in its project file"
+            )
+        # Vertex 5 has no face. The coordinates have no exact single-precision value.
+        vertices = [
+            (0.1, 0.2, 0.3),
+            (1.1, 0.2, 0.3),
+            (1.1, 1.2, 0.3),
+            (0.1, 1.2, 0.3),
+            (2.1, 0.2, 1.0 / 3.0),
+            (7.7, 8.8, 9.9),
+        ]
+        faces = [(0, 1, 2, 3), (1, 4, 2)]
+        mesh = make_mesh(vertices, faces)
+        flat = [value for vertex in vertices for value in vertex]
+
+        mixed = System.Activator.CreateInstance(self.find_type("Gsp.Bundle"))
+        mode = self.find_type("Gsp.MeshFaces")
+        self.call_static(
+            "Gsp.BundleRhinoExtensions",
+            "AddMesh",
+            mixed,
+            mesh,
+            "",
+            System.Enum.Parse(mode, "Auto"),
+        )
+        entries = {str(self.get(e, "Name")): e for e in self.get(mixed, "Entries")}
+        expect_equal(sorted(entries), ["F", "V"], "the arrays of AddMesh")
+        expect_equal(
+            list(self.get(entries["V"], "Data")), flat, "the array V of AddMesh"
+        )
+        expect_equal(
+            int(self.get(entries["F"], "Cols")),
+            4,
+            "the column count of F for a mesh with a quad",
+        )
+        expect_equal(
+            list(self.get(entries["F"], "Data")),
+            [0, 1, 2, 3, 1, 4, 2, 2],
+            "the array F of AddMesh",
+        )
+
+        triangles = System.Activator.CreateInstance(self.find_type("Gsp.Bundle"))
+        self.call_static(
+            "Gsp.BundleRhinoExtensions",
+            "AddMesh",
+            triangles,
+            mesh,
+            "t",
+            System.Enum.Parse(mode, "Triangles"),
+        )
+        entries = {str(self.get(e, "Name")): e for e in self.get(triangles, "Entries")}
+        expect_equal(
+            sorted(entries), ["t.F", "t.V"], "the arrays of AddMesh with a prefix"
+        )
+        expect_equal(
+            list(self.get(entries["t.F"], "Data")),
+            [0, 1, 2, 0, 2, 3, 1, 4, 2],
+            "the array F of AddMesh with MeshFaces.Triangles",
+        )
+
+        # The native library returns the same arrays, and GetMesh makes a mesh from them.
+        echo = self.call_static("Gsp.Native", "Call", "gsp.echo", mixed)
+        back = self.call_static("Gsp.BundleRhinoExtensions", "GetMesh", echo, "")
+        expect_equal(back.Vertices.Count, len(vertices), "the vertex count of GetMesh")
+        points = back.Vertices.ToPoint3dArray()
+        for index, vertex in enumerate(vertices):
+            expect_point(points[index], vertex, f"vertex {index} of GetMesh", 0.0)
+        expect_equal(back.Faces.Count, 2, "the face count of GetMesh")
+        first, second = back.Faces[0], back.Faces[1]
+        expect(first.IsQuad, "face 0 of GetMesh is not a quad")
+        expect_equal(
+            (first.A, first.B, first.C, first.D), (0, 1, 2, 3), "face 0 of GetMesh"
+        )
+        expect(second.IsTriangle, "face 1 of GetMesh is not a triangle")
+        expect_equal((second.A, second.B, second.C), (1, 4, 2), "face 1 of GetMesh")
+        expect_equal(back.Normals.Count, len(vertices), "the normal count of GetMesh")
+        expect_equal(
+            mesh.Vertices.Count,
+            len(vertices),
+            "the vertex count of the input mesh after AddMesh",
+        )
+
+
+def _source_parameter(values):
+    """Return a floating parameter that has the values as its data."""
+    items = list(values) if isinstance(values, (list, tuple)) else [values]
+    if not items:
+        raise RuntimeError(
+            "an input needs one value or more. Use None for an input without data."
+        )
+    first = items[0]
+    if isinstance(first, bool):
+        parameter, goo = gh_params.Param_Boolean(), gh_types.GH_Boolean
+    elif isinstance(first, int):
+        parameter, goo = gh_params.Param_Integer(), gh_types.GH_Integer
+    elif isinstance(first, float):
+        parameter, goo = gh_params.Param_Number(), gh_types.GH_Number
+    elif isinstance(first, str):
+        parameter, goo = gh_params.Param_String(), gh_types.GH_String
+    elif isinstance(first, Rhino.Geometry.Mesh):
+        parameter, goo = gh_params.Param_Mesh(), gh_types.GH_Mesh
+    elif isinstance(first, Rhino.Geometry.Point3d):
+        parameter, goo = gh_params.Param_Point(), gh_types.GH_Point
+    elif isinstance(first, Rhino.Geometry.Transform):
+        parameter, goo = gh_params.Param_Transform(), gh_types.GH_Transform
+    else:
+        raise TypeError(
+            "the harness has no parameter for a value of the type "
+            + type(first).__name__
+        )
+    for item in items:
+        parameter.PersistentData.Append(goo(item))
+    return parameter
+
+
+def _branches(data):
+    """Return the data of a parameter as a list of branches."""
+    return [
+        [_value(goo) for goo in data.get_Branch(index)]
+        for index in range(data.PathCount)
+    ]
+
+
+def _value(goo):
+    """Return the value in a Grasshopper data item: a number, a text, a point and so on."""
+    return None if goo is None else goo.ScriptVariable()

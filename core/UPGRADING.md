@@ -60,8 +60,10 @@ Do the work on a branch. Keep the version 1 folders until step 9.
    `GeoSharPlusNET/`, `generated/`, `cppPrebuild/`,
    `scripts/sync-upstream.ps1` and `UPSTREAM_FILES.md`.
 10. Run `python3 core/tools/gsp.py check`. All steps must pass.
-11. Load the plugin in Rhino 8 on Windows and on macOS. Run the test
-    definition of the plugin.
+11. Write `tests/rhino_smoke.py` from `<gsp>/tests/rhino_smoke.py`, with one
+    test for each component. Start Rhino 8 and run
+    `python3 core/tools/gsp_rhino.py`. Do this on Windows and on macOS.
+    `core/AGENTS.md` has the rules.
 
 #### C++ changes
 

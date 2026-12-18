@@ -29,7 +29,7 @@ call it by name with `Native.Call`.
 | `Directory.Build.props` | Plugin   | `GspNativeName`: the name of the native library. |
 | `native/`               | Plugin   | C++ functions and `CMakeLists.txt`.              |
 | `plugin/`               | Plugin   | The Grasshopper plugin (C#).                     |
-| `tests/`                | Plugin   | Tests (C#) and case files in `tests/cases/`.     |
+| `tests/`                | Plugin   | Tests (C#), case files in `tests/cases/`, and the Rhino test. |
 | `artifacts/`            | Build    | Build output. Git ignores it.                    |
 
 `python3 core/tools/gsp.py verify` fails if a file in `core/` is different
@@ -231,11 +231,66 @@ Limits of these tests:
 - `BadInputDoesNotCrash` finds a crash. It does not find a wrong result or a
   small read outside an array. Declare `index_of` for each array of indices:
   the core then rejects a bad index before your code reads it.
-- No test runs the components. They need Rhino.
+- These tests do not run the components. The Rhino test does that.
 
 If you change a function and its output changes on purpose, delete the old
 case files of that function and record them again. Say why in the commit
 message.
+
+## The Rhino test
+
+`gsp.py check` does not start Rhino. A second command runs the plugin in
+Rhino 8:
+
+```
+python3 core/tools/gsp_rhino.py
+```
+
+WARNING: Save the work in Rhino before you run this command. The test runs the
+native code of the plugin in the Rhino that is open, and native code with a
+defect can stop Rhino.
+
+1. Run `python3 core/tools/gsp.py check`. The Rhino test uses the build in
+   `artifacts/plugin/`.
+2. Start Rhino 8.
+3. Run `python3 core/tools/gsp_rhino.py`.
+   The command asks Rhino to run `tests/rhino_smoke.py`, waits for the report
+   and prints it. The exit code is 0 if all tests passed. The report is
+   `artifacts/rhino-test/report.txt`.
+
+`tests/rhino_smoke.py` is a Python 3 script of the plugin. It uses
+`core/tools/rhino_harness.py`. The harness loads the plugin, makes its
+components and solves a component in a Grasshopper document that is not
+shown:
+
+```python
+solved = plugin.solve("MeshCentroidComponent", [mesh])
+solved.expect_no_messages()
+gsp.expect_close(solved.value(1), 6.0, "the area")
+```
+
+Rules for `tests/rhino_smoke.py`:
+
+1. Keep the three standard tests of the harness: `check_native_library`,
+   `check_components` and `check_mesh_adapter`.
+2. Add a test for each component. Compare each output with a value that you
+   know from a different source.
+3. Add one test that makes a native function fail. Assert that the message
+   shows as an error on the component.
+4. Use a mesh with double-precision vertices and with a quad in one test or
+   more. Rhino stores a triangle of such a mesh as the face (a, b, c, c).
+
+The harness loads a copy of the plugin into its own load context. Thus you
+can build the plugin again and run the test again without a restart of Rhino,
+and the test adds nothing to the Grasshopper ribbon.
+
+Limits of the Rhino test:
+
+- The test does not use the plugin loader of Grasshopper. To test the loader,
+  put the files of `artifacts/plugin/` in a new folder in the Libraries folder
+  of Grasshopper, start Rhino, and look for the components in Grasshopper.
+- The test runs in the Rhino of one machine. Run it on Windows and on macOS.
+- CI does not run the test, because the CI machines have no Rhino.
 
 ## Definition of done
 
@@ -254,8 +309,8 @@ steps and stops at the first step that fails:
    that Rhino supplies and no native library with a wrong name, a wrong
    architecture or more exports.
 
-The command does not start Rhino. Before a release, load the plugin in
-Rhino 8 on Windows and on macOS and run the test definition of the plugin.
+The command does not start Rhino. Before a release, run the Rhino test on
+Windows and on macOS: `python3 core/tools/gsp_rhino.py`.
 
 The command does not start if `GSP_RECORD_DIR` is set, because a run that
 records skips the generic tests.
