@@ -118,11 +118,17 @@ internal static class BundleRhinoExtensions {
                                string prefix = "",
                                MeshFaces faces = MeshFaces.Auto) {
     ArgumentNullException.ThrowIfNull(mesh);
-    int[] indices = MeshFacePacking.PackFaces(
-        mesh.Faces,
-        static face => new MeshFaceIndices(face.A, face.B, face.C, face.D),
-        faces,
-        out int cols);
+    // One call into Rhino gives all faces, 4 indices each, with D == C for a triangle. A read
+    // of each face is one call into native code: 200,000 calls for a mesh with 200,000 faces.
+    int[] rows = mesh.Faces.ToIntArray(false);
+    int cols;
+    int[] indices = rows.Length == 4 * mesh.Faces.Count
+        ? MeshFacePacking.PackQuadRows(rows, faces, out cols)
+        : MeshFacePacking.PackFaces(
+            mesh.Faces,
+            static face => new MeshFaceIndices(face.A, face.B, face.C, face.D),
+            faces,
+            out cols);
     return bundle.AddPoints(MeshName(prefix, "V"), mesh.Vertices.ToPoint3dArray())
         .Add(MeshName(prefix, "F"), indices, indices.Length / cols, cols);
   }

@@ -42,14 +42,30 @@ internal static class MeshFacePacking {
     ArgumentNullException.ThrowIfNull(getIndices);
     int count = faces.Count;
     int[] quads = new int[4 * count];
-    int quadCount = 0;
     for (int i = 0; i < count; i++) {
       MeshFaceIndices face = getIndices(faces[i]);
       quads[4 * i] = face.A;
       quads[4 * i + 1] = face.B;
       quads[4 * i + 2] = face.C;
       quads[4 * i + 3] = face.D;
-      if (face.C != face.D) {
+    }
+    return PackQuadRows(quads, mode, out cols);
+  }
+
+  // The same as PackFaces, for faces that are already 4 indices each, row after row. A
+  // triangle is the row (a, b, c, c). Rhino gives this array in one call
+  // (MeshFaceList.ToIntArray(false)); a read of each face is a call into native code. The
+  // method can return the given array.
+  internal static int[] PackQuadRows(int[] quads, MeshFaces mode, out int cols) {
+    ArgumentNullException.ThrowIfNull(quads);
+    if (quads.Length % 4 != 0) {
+      throw new ArgumentException(
+          $"the face array has {quads.Length} values, but each face has 4 values", nameof(quads));
+    }
+    int count = quads.Length / 4;
+    int quadCount = 0;
+    for (int i = 0; i < count; i++) {
+      if (quads[4 * i + 2] != quads[4 * i + 3]) {
         quadCount++;
       }
     }
