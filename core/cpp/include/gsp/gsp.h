@@ -115,6 +115,7 @@ struct Param {
   bool index_reference_requested = false;
   bool finite_modifier_requested = false;
   bool triangles_modifier_requested = false;
+  bool quads_modifier_requested = false;
 
   Param cols(uint32_t a) const;
   Param cols(uint32_t a, uint32_t b) const;
@@ -137,6 +138,7 @@ struct Param {
   Param optional() const;
   Param any_value() const;
   Param triangles() const;
+  Param quads() const;
 
  private:
   Param range_bounds(RangeBound minimum, RangeBound maximum) const;

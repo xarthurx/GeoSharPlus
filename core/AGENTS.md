@@ -68,6 +68,11 @@ repository and then run `gsp.py update`.
 9. Do not call `exit`, `abort` or `std::terminate`. Do not write to `stdout`.
 10. Use the conventions in `core/SPEC.md` section 4 for scalars, strings,
     points, meshes and lists of integer lists.
+11. Before you call a library function, read its source code and list its
+    preconditions. Many libraries check them with `assert()`, which is off in
+    Release builds. Put each precondition that the declaration can express in
+    the declaration. Check the other preconditions in the function before the
+    call.
 
 ### Parameters
 
@@ -85,7 +90,7 @@ repository and then run `gsp.py update`.
 | `gsp::input_bool("flip")` | `flip` | `u8`, 1 x 1 |
 | `gsp::input_string("label")` | `label` | `u8`, 1 column |
 | `gsp::input_ragged("groups")` | `groups.values`, `groups.offsets` | `i32`, the rules for the offsets |
-| `gsp::input_mesh()` | `V`, `F` | `V` is `f64` n x 3 and finite. `F` is `i32` with 3 or 4 columns. Each index in `F` is a row of `V`. |
+| `gsp::input_mesh()` | `V`, `F` | `V` is `f64` n x 3 and finite. `F` is `i32` with 3 or 4 columns. `.triangles()` requires 3 columns. `.quads()` requires 4 columns. Each index in `F` is a row of `V`. |
 
 An output has the same declarations with `output` in place of `input`. The
 core validates an output with the same rules as an input. If a function can
@@ -105,6 +110,7 @@ Properties that you add to a declaration:
 | `.optional()` | The parameter can be absent. Test it with the name of an array: `in.has("label")`, `in.has("groups.values")` for a list of integer lists, `in.has("V")` for a mesh. |
 | `.any_value()` | For floating-point values, NaN and infinity are permitted. A range still checks each finite value. For an `i32` or `i64` input scalar, every value of the dtype is valid. Do not combine it with `.range()`. |
 | `.triangles()` | For a mesh: `F` must have 3 columns. |
+| `.quads()` | For a mesh: `F` must have 4 columns. A triangle row `(a, b, c, c)` is valid. Do not combine it with `.triangles()`. |
 
 ### Value ranges
 
@@ -171,14 +177,20 @@ const std::shared_ptr<const Factorization> factorization =
 - Put validation that depends only on cached inputs inside the cache factory.
   A cache hit then skips that validation. Keep validation that depends on
   other inputs outside the factory.
+- If the factory finds a defect that gives a warning, keep the warning text in
+  the cached value, and add it with `out.warn` in each call. A call that uses
+  the cache must give the same warnings as the first call. `Replay` compares
+  them.
 - A key keeps a copy of its inputs, and each call compares it. Use a cache
   only for a step that costs much more than a copy of its inputs.
 - Do not call `get_or_make` with the same key from the code that makes the
   value. That call waits for itself.
 
-The test `Replay` finds a key that does not have each input. For that, the
-case files of the function need two cases or more with the same cached part
-and a different other input.
+`Replay` can find a missing key input only when two case files differ in that
+input and have the same values for the other inputs. For each input in the key,
+record at least two cases with the same other inputs and a different value for
+that input. A key without `F` needs grids with the same vertices and different
+faces. A key without `V` needs grids with the same faces and scaled vertices.
 
 In the igMesh trial, a call with 100,000 vertices took 220 ms when validation
 ran before the cache lookup. It took 46 ms when validation moved inside the
@@ -210,6 +222,7 @@ The generated methods use these C# types and bundle operations:
 | Signature | C# input and bundle call | C# output and bundle call |
 |---|---|---|
 | Mesh with 3 face columns | `Mesh`; `AddMesh(mesh, prefix, MeshFaces.Triangles)` | `Mesh`; `GetMesh(prefix)` |
+| Mesh with 4 face columns | `Mesh`; `AddMesh(mesh, prefix, MeshFaces.Quads)` | `Mesh`; `GetMesh(prefix)` |
 | Mesh with 3 or 4 face columns | `Mesh`; `AddMesh(mesh, prefix, MeshFaces.Auto)` | `Mesh`; `GetMesh(prefix)` |
 | Points with one row | `Point3d`; `AddPoint` | `Point3d`; `GetPoint` |
 | Points with any row count | `IReadOnlyList<Point3d>`; `AddPoints` | `Point3d[]`; `GetPoints` |
@@ -262,10 +275,10 @@ double area = result.Area;
 9. Run the acceptance command. All steps must pass.
    `python3 core/tools/gsp.py check`
 
-Keep the input of a case small: some tens of vertices. A case file is in the
-repository. Record two cases or more for a function with a cache: the cases
-must have the same cached part and a different other input. Assert the result
-of each case in its test: the second call of a recording run uses the cache.
+Keep the input of a case small: a few dozen vertices. A case file is in the
+repository. For each input in a cache key, record at least two cases with the
+same other inputs and a different value for that input. Assert each result in
+its test. The second call of a recording run uses the cache.
 
 ## Tests that run for each function
 

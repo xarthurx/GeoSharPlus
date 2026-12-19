@@ -16,7 +16,8 @@ the tag `v1.1.0`.
 |-----------|-----------|
 | One `DllImport` pair for each function and platform | One exported function, `gsp_call`. `gsp.py interface` writes typed methods in `NativeApi`. |
 | FlatBuffers schemas, `flatc` and generated code | Bundles: named numeric arrays. Each function declares its inputs and its outputs in its signature. No schema compiler. |
-| A function validates its input, or it does not | The core validates each call against the signature: types, shapes, indices, finite values. |
+| A function validates its input, or it does not | The core validates each call against the signature: types, shapes, indices, value ranges, finite values, and the list count and values of a list of integer lists. |
+| A function gives a result or fails | A function can also add warnings with `out.warn`. A value that it cannot compute is NaN or infinity. `GspComponent` shows each warning on the component. |
 | `GeoSharPlusNET.dll`, `GeoSharPlusCPP.dll` and `Google.FlatBuffers.dll` in each plugin | The C# core is compiled into the plugin assembly. The native library has a name that the plugin selects. |
 | A function returns `bool`. It gives no message. | A call returns a status and a message. A C++ exception does not leave the library. |
 | C# releases native buffers with `Marshal.FreeCoTaskMem` | The native library releases its buffers. C# code does not see them. |
@@ -77,7 +78,8 @@ passes. Delete them only after that check.
    - Set `GspPackageDir` to `artifacts/plugin/` in the repository root.
    - Add `<Import Project="../core/cs/Gsp.targets" />` as the last element.
    - Remove the build steps and the scripts that copy the native library.
-8. Create the test project in `tests/` from `<gsp>/tests/`. Write a test for
+8. Create the test project in `tests/` from `<gsp>/tests/`. Delete the example
+   tests and the example case files that the copy brings. Write a test for
    each function and record its case file. `core/AGENTS.md` gives the
    procedure.
 9. Run `python3 core/tools/gsp.py check`. Do not delete the version 1 files
@@ -132,9 +134,10 @@ Examine each of these differences when you compare results with version 1.
 - **Vertex precision.** Version 1 read mesh vertices as single-precision
   values (`mesh.Vertices[i]`). Version 2 reads double-precision values. Results
   can be different after the seventh digit.
-- **Quads.** `Wrapper.ToMeshBuffer` changed quads to triangles by default.
-  `AddMesh` keeps quads: `F` then has 4 columns, and a triangle is the row
-  (a, b, c, c). Use `MeshFaces.Triangles` for a function that needs triangles.
+- **Quads.** `AddMesh` writes 3 columns when all faces are triangles. It writes
+  4 columns when a mesh has a quad. A triangle in 4 columns is the row
+  (a, b, c, c). Generated methods use `MeshFaces.Quads` for `.quads()` and
+  `MeshFaces.Triangles` for `.triangles()`.
 - **Vertex order.** `Wrapper.FromMeshBuffer` called `Mesh.Compact()`, which
   can remove vertices. `GetMesh` keeps each vertex and its index.
 - **Errors.** A version 1 function that failed returned `false`. A version 2

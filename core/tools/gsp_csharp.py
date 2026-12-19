@@ -449,7 +449,7 @@ def _add_expression(
     name = _literal(parameter.name)
     value = _stored_parameter(identifier, parameter)
     if parameter.kind == "mesh":
-        faces = "Triangles" if parameter.cols == (3,) else "Auto"
+        faces = {(3,): "Triangles", (4,): "Quads"}.get(parameter.cols, "Auto")
         return [f"{bundle}.AddMesh({value}, {_literal(parameter.name)}, MeshFaces.{faces});"]
     if parameter.kind == "ragged":
         return [f"{bundle}.AddRagged({name}, {value});"]

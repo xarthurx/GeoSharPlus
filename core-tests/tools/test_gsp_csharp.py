@@ -48,6 +48,13 @@ def source(*functions: dict[str, object]) -> str:
 
 
 class NativeApiTypeTests(unittest.TestCase):
+    def test_quad_mesh_maps_to_quad_face_packing(self) -> None:
+        text = source(
+            function("example.quad_mesh", [parameter("mesh", "mesh", cols=[4])])
+        )
+
+        self.assertIn('bundle.AddMesh(meshMesh, "mesh", MeshFaces.Quads);', text)
+
     def test_input_type_mapping_and_bundle_calls(self) -> None:
         text = source(
             function(

@@ -14,7 +14,7 @@
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 4 | finite |
 | input | label | string | u8 | any × 1 | optional |
 | output | summary | string | u8 | any × 1 | none |
 | output | is_closed | scalar | u8 | 1 × 1 | none |

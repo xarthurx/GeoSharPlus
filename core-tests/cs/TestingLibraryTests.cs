@@ -10,6 +10,51 @@ namespace Gsp.CoreTests;
 
 public class TestingLibraryTests {
   [Fact]
+  public void CallExpectErrorAcceptsMatchingAndOmittedStatus() {
+    Bundle input = MeshWithoutFaces();
+
+    GspException withoutStatus = GspCase.CallExpectError(
+        null, "example.mesh_centroid", "no_faces_without_status", input,
+        "the mesh has no faces");
+    Assert.Equal(GspStatus.FunctionError, withoutStatus.Status);
+
+    GspException withStatus = GspCase.CallExpectError(
+        null, "example.mesh_centroid", "no_faces_with_status", input,
+        "the mesh has no faces", GspStatus.FunctionError);
+    Assert.Equal(GspStatus.FunctionError, withStatus.Status);
+  }
+
+  [Fact]
+  public void CallExpectErrorReportsExpectedAndActualStatus() {
+    Exception wrongStatus = Assert.ThrowsAny<Exception>(() =>
+        GspCase.CallExpectError(
+            null, "example.mesh_centroid", "no_faces_wrong_status",
+            MeshWithoutFaces(), "the mesh has no faces", GspStatus.BadInput));
+
+    Assert.Contains("Expected status: 3 (BadInput)", wrongStatus.Message);
+    Assert.Contains("Actual status:   1 (FunctionError)", wrongStatus.Message);
+  }
+
+  [Fact]
+  public void CallExpectErrorDoesNotAcceptBadInputAsFunctionError() {
+    Bundle input = new Bundle()
+        .Add("V", new double[15], 5, 3)
+        .Add("F", new[] { 0, 1, 2, 3, 4 }, 1, 5);
+    Exception wrongStatus = Assert.ThrowsAny<Exception>(() =>
+        GspCase.CallExpectError(
+            null, "example.mesh_centroid", "five_columns_wrong_status", input,
+            "must have 3 or 4 columns", GspStatus.FunctionError));
+
+    Assert.Contains("Expected status: 1 (FunctionError)", wrongStatus.Message);
+    Assert.Contains("Actual status:   3 (BadInput)", wrongStatus.Message);
+  }
+
+  private static Bundle MeshWithoutFaces() =>
+      new Bundle()
+          .Add("V", new double[] { 0, 0, 0 }, 1, 3)
+          .Add("F", Array.Empty<int>(), 0, 4);
+
+  [Fact]
   public void BundleComparerUsesTolerancesAndSpecialValueRules() {
     Bundle expected = new Bundle()
         .Add("near", 1.0)

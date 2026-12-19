@@ -38,13 +38,13 @@ internal static partial class NativeApi {
   /// <summary>
   /// Calls native function <c>example.mesh_summary</c>. Outputs: summary (u8, any × 1, properties: none); is_closed (u8, 1 × 1, properties: none).
   /// </summary>
-  /// <param name="mesh">Native input mesh: V: f64; F: i32, V: any × 3; F: any × 3 or 4 (V and F), properties: finite.</param>
+  /// <param name="mesh">Native input mesh: V: f64; F: i32, V: any × 3; F: any × 4 (V and F), properties: finite.</param>
   /// <param name="label">Native input label: u8, any × 1, properties: optional.</param>
   /// <returns>The typed outputs and native warnings.</returns>
   internal static MeshSummaryResult MeshSummary(Mesh mesh, string? label = null) {
     var bundle = new Bundle();
     ArgumentNullException.ThrowIfNull(mesh);
-    bundle.AddMesh(mesh, "", MeshFaces.Auto);
+    bundle.AddMesh(mesh, "", MeshFaces.Quads);
     if (label is not null) {
       bundle.Add("label", label);
     }

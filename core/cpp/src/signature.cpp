@@ -640,6 +640,13 @@ Param Param::triangles() const {
   return result;
 }
 
+Param Param::quads() const {
+  Param result = *this;
+  result.quads_modifier_requested = true;
+  result.column_counts = {4};
+  return result;
+}
+
 Param input(const char* name, DType dtype) {
   return make_param(ParamDirection::Input, ParamKind::Array, name, dtype);
 }
@@ -829,6 +836,23 @@ std::vector<std::string> compile_signature(std::string_view function,
       if (param.triangles_modifier_requested && !mesh) {
         faults.push_back(declaration_fault(function, "triangles property does not apply to " +
                                                              std::string(kind)));
+      }
+      if (param.triangles_modifier_requested &&
+          param.column_counts != std::vector<uint32_t>{3}) {
+        faults.push_back(declaration_fault(function,
+                                            "triangles property requires exactly 3 columns"));
+      }
+      if (param.quads_modifier_requested && !mesh) {
+        faults.push_back(declaration_fault(function, "quads property does not apply to " +
+                                                             std::string(kind)));
+      }
+      if (param.quads_modifier_requested && param.column_counts != std::vector<uint32_t>{4}) {
+        faults.push_back(declaration_fault(function,
+                                            "quads property requires exactly 4 columns"));
+      }
+      if (param.triangles_modifier_requested && param.quads_modifier_requested) {
+        faults.push_back(declaration_fault(
+            function, "triangles and quads properties cannot be combined"));
       }
       if (param.index_reference_requested && array && !is_index_dtype(param.dtype)) {
         faults.push_back(declaration_fault(function, "index_of requires an i32 or i64 array"));

@@ -7,16 +7,6 @@ using static System.FormattableString;
 
 namespace Gsp;
 
-// Selects how AddMesh stores the faces of a mesh in the array "F".
-internal enum MeshFaces {
-  // "F" has 3 columns if each face is a triangle. If not, "F" has 4 columns, and a
-  // triangle is the row (a, b, c, c).
-  Auto,
-  // "F" always has 3 columns. A quad (a, b, c, d) becomes the triangles (a, b, c) and
-  // (a, c, d).
-  Triangles
-}
-
 // Converts Rhino geometry to the arrays of a bundle, and the arrays to Rhino geometry.
 // core/SPEC.md section 4 has the conventions: points and vectors are n x 3 f64 arrays, and
 // a mesh is the arrays "V" (n x 3 f64) and "F" (m x 3 or m x 4 i32).
@@ -128,7 +118,11 @@ internal static class BundleRhinoExtensions {
                                string prefix = "",
                                MeshFaces faces = MeshFaces.Auto) {
     ArgumentNullException.ThrowIfNull(mesh);
-    int[] indices = PackFaces(mesh.Faces, faces, out int cols);
+    int[] indices = MeshFacePacking.PackFaces(
+        mesh.Faces,
+        static face => new MeshFaceIndices(face.A, face.B, face.C, face.D),
+        faces,
+        out int cols);
     return bundle.AddPoints(MeshName(prefix, "V"), mesh.Vertices.ToPoint3dArray())
         .Add(MeshName(prefix, "F"), indices, indices.Length / cols, cols);
   }
@@ -156,51 +150,6 @@ internal static class BundleRhinoExtensions {
     // removes the vertices that no face uses, and thus changes the vertex indices.
     mesh.Normals.ComputeNormals();
     return mesh;
-  }
-
-  // Returns the vertex indices of the faces in row-major order, and the column count.
-  // MeshFaces has the rules. This method uses no native code of Rhino.
-  internal static int[] PackFaces(IReadOnlyList<MeshFace> faces, MeshFaces mode, out int cols) {
-    ArgumentNullException.ThrowIfNull(faces);
-    // Read each face one time: the face list of a mesh gets each face from native code.
-    // A triangle has D == C in Rhino, so its 4 indices are the row (a, b, c, c).
-    int count = faces.Count;
-    int[] quads = new int[4 * count];
-    int quadCount = 0;
-    for (int i = 0; i < count; i++) {
-      MeshFace face = faces[i];
-      quads[4 * i] = face.A;
-      quads[4 * i + 1] = face.B;
-      quads[4 * i + 2] = face.C;
-      quads[4 * i + 3] = face.D;
-      if (face.C != face.D) {
-        quadCount++;
-      }
-    }
-    if (mode == MeshFaces.Auto && quadCount > 0) {
-      cols = 4;
-      return quads;
-    }
-
-    // Write 3 columns: one row for each triangle and two rows for each quad.
-    cols = 3;
-    int[] triangles = new int[3 * (count + quadCount)];
-    int next = 0;
-    for (int i = 0; i < count; i++) {
-      int a = quads[4 * i];
-      int b = quads[4 * i + 1];
-      int c = quads[4 * i + 2];
-      int d = quads[4 * i + 3];
-      triangles[next++] = a;
-      triangles[next++] = b;
-      triangles[next++] = c;
-      if (c != d) {
-        triangles[next++] = a;
-        triangles[next++] = c;
-        triangles[next++] = d;
-      }
-    }
-    return triangles;
   }
 
   // Converts a face array in row-major order to mesh faces. Throws GspException (BadInput)

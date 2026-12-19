@@ -30,12 +30,6 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <!--
-      RhinoCommon compiles core/cs/Rhino. This project keeps the runtime assets: the tests run
-      the parts of the adapter that use only managed RhinoCommon types (points, vectors,
-      transformations, mesh faces). A test never creates a Rhino object that needs the
-      native core of Rhino.
-    -->
     <PackageReference Include="RhinoCommon" Version="8.21.25188.17001" IncludeAssets="compile; runtime" Condition="'$(GspRhino)' == 'true'" />
   </ItemGroup>
 

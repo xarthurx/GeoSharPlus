@@ -201,7 +201,7 @@ These conventions are not part of the binary format. Both sides use them.
 | Points, vectors | n x 3 array of `f64`                                  |
 | Transform      | 4 x 4 array of `f64`, in row-major order               |
 | Triangle mesh  | `V`: n x 3 `f64`. `F`: m x 3 `i32`, zero-based         |
-| Quad mesh      | `V`: n x 3 `f64`. `F`: m x 4 `i32`, zero-based         |
+| Quad mesh      | `V`: n x 3 `f64`. `F`: m x 4 `i32`, zero-based. A triangle row is `(a, b, c, c)`. |
 | List of integer lists | `<name>.values`: `i32`, all values end to end. `<name>.offsets`: `i32`, k + 1 values. List `i` is `values[offsets[i] .. offsets[i+1])`. |
 
 A name written by a native function does not start with `__`. Names that start
@@ -264,7 +264,7 @@ A parameter is one input or one output. It has a kind.
 | scalar | `<name>`                                      | A dtype. 1 row and 1 column. |
 | string | `<name>`                                      | `u8`. 1 column. |
 | ragged | `<name>.values` and `<name>.offsets`          | `i32`. 1 column. The offsets start with 0, do not decrease, and end with the value count. |
-| mesh   | `V` and `F`, or `<prefix>.V` and `<prefix>.F` | `V`: `f64`, 3 columns. `F`: `i32`, with 3 or 4 columns, or with 3 columns only. Each value of `F` is a row index of `V`. |
+| mesh   | `V` and `F`, or `<prefix>.V` and `<prefix>.F` | `V`: `f64`, 3 columns. `F`: `i32`, with 3 or 4 columns. `.triangles()` requires 3 columns. `.quads()` requires 4 columns. Each value of `F` is a row index of `V`. |
 
 The C++ declarations `input_points` and `output_points` declare an `f64`
 array with 3 columns. `input_vectors` and `output_vectors` use the same array
@@ -282,6 +282,8 @@ A parameter can have these properties.
 | `index_of` | `i32` or `i64` array, or ragged | Each value `v` is a row index of a second array: `0 <= v < rows`. For ragged, this rule applies to each value in `<name>.values`. |
 | `range`    | numeric array or scalar | Each value is at least `min` and at most `max`. Both bounds are inclusive. Bound types and limits depend on the array dtype, as listed below. |
 | `greater_than` | floating-point array or scalar | Each value is larger than the minimum. This is an exclusive lower bound. It can be used with an inclusive maximum. |
+| `.triangles()` | mesh | `F` has exactly 3 columns. Do not combine this property with `.quads()`. |
+| `.quads()` | mesh | `F` has exactly 4 columns. A triangle row `(a, b, c, c)` is valid. Do not combine this property with `.triangles()`. |
 | `any_value` | floating-point array or scalar, and the `V` of a mesh | NaN and infinity are permitted. If a range is also set, the range still checks each finite value. |
 | `any_value` | input scalar with dtype `i32` or `i64` | Each value of the dtype is valid. A range cannot also be set. |
 | finite     | array and scalar with the dtype `f64` or `f32`, and the `V` of a mesh | Each value is finite: it is not NaN and not an infinity. This property is on if the declaration does not remove it. |
@@ -358,6 +360,9 @@ A signature with one of these faults is a registry fault (section 2).
   not valid UTF-8.
 - A parameter that is not a mesh has an empty name.
 - A property is on a parameter to which it does not apply.
+- `.triangles()` or `.quads()` is on a parameter that is not a mesh.
+- A mesh declaration uses both `.triangles()` and `.quads()`.
+- `.cols()` changes the exact column count set by `.triangles()` or `.quads()`.
 - A set of column counts has no value, has more than 4 values, or contains 0.
 - `rows_of` or `index_of` does not name a second array as specified above.
 - A range is on a non-numeric parameter, has a bound that its dtype cannot

@@ -47,12 +47,11 @@ internal static class GspCase {
                             IReadOnlyList<string>? loose = null) =>
       Call(RecordDir, function, caseName, input, rtol, atol, loose);
 
-  // Calls the function and expects an error whose message contains messagePart. Fails the
-  // test if the call gives a result or a different message. Returns the exception. In record
-  // mode, the call also writes a case file that expects messagePart.
+  // Calls the function and expects an error whose message contains messagePart. If status is
+  // set, the call must also return that status. In record mode, the call records messagePart.
   public static GspException CallExpectError(string function, string caseName, Bundle input,
-                                             string messagePart) =>
-      CallExpectError(RecordDir, function, caseName, input, messagePart);
+                                             string messagePart, GspStatus? status = null) =>
+      CallExpectError(RecordDir, function, caseName, input, messagePart, status);
 
   // The same as Call, but the record folder is a parameter. A null or empty recordDir means
   // that the call does not record.
@@ -72,7 +71,8 @@ internal static class GspCase {
 
   // The same as CallExpectError, but the record folder is a parameter.
   internal static GspException CallExpectError(string? recordDir, string function, string caseName,
-                                               Bundle input, string messagePart) {
+                                               Bundle input, string messagePart,
+                                               GspStatus? status = null) {
     CheckArguments(function, caseName, input);
     ArgumentNullException.ThrowIfNull(messagePart);
     if (messagePart.Length == 0) {
@@ -92,6 +92,12 @@ internal static class GspCase {
     if (error is null) {
       Assert.Fail($"{function} returned a result, but the test expects an error whose " +
                   $"message contains {CaseText.Quote(messagePart)}.");
+    }
+    if (status is not null && error.Status != status.Value) {
+      Assert.Fail($"{function} failed with the wrong status.\n" +
+                  $"Expected status: {CaseText.Status((int)status.Value)}\n" +
+                  $"Actual status:   {CaseText.Status((int)error.Status)}\n" +
+                  $"Message: {CaseText.Quote(error.Message)}");
     }
     if (error.Status == GspStatus.UnknownFunction) {
       Assert.Fail($"The function {CaseText.Quote(function)} is not registered in the native " +

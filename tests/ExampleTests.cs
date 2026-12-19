@@ -33,7 +33,7 @@ public class ExampleTests {
     faces[0] = 8;
     GspCase.CallExpectError(
         "example.mesh_centroid", "bad_face_index", input,
-        "has the index 8");
+        "has the index 8", GspStatus.BadInput);
   }
 
   [Fact]
@@ -43,7 +43,7 @@ public class ExampleTests {
         .Add("F", new int[] { 0, 1, 2, 3, 4 }, 1, 5);
     GspCase.CallExpectError(
         "example.mesh_centroid", "five_face_columns", input,
-        "must have 3 or 4 columns");
+        "must have 3 or 4 columns", GspStatus.BadInput);
   }
 
   [Fact]
@@ -52,7 +52,8 @@ public class ExampleTests {
         .Add("V", ExampleShapes.Vertices(), 8, 3)
         .Add("F", Array.Empty<int>(), 0, 3);
     GspCase.CallExpectError(
-        "example.mesh_centroid", "no_faces", input, "the mesh has no faces");
+        "example.mesh_centroid", "no_faces", input, "the mesh has no faces",
+        GspStatus.FunctionError);
   }
 
   [Fact]
@@ -177,7 +178,8 @@ public class ExampleTests {
     Bundle input = ExampleShapes.TransformInput(new double[] { 1, 2, 3 }, 1, matrix);
     GspCase.CallExpectError(
         "example.transform_points", "non_affine", input,
-        "M is not an affine transformation: its last row must be (0, 0, 0, 1)");
+        "M is not an affine transformation: its last row must be (0, 0, 0, 1)",
+        GspStatus.FunctionError);
   }
 
   [Fact]
@@ -237,7 +239,8 @@ public class ExampleTests {
         .Add("S", new[] { 1.0, -1.0, 0.0, 0.0, 0.0, 0.0 })
         .Add("iterations", iterations);
     GspCase.CallExpectError(
-        "example.smooth_scalar", caseName, input, "iterations must be from 0 to 1000");
+        "example.smooth_scalar", caseName, input, "iterations must be from 0 to 1000",
+        GspStatus.BadInput);
   }
 
   [Fact]
@@ -279,7 +282,8 @@ public class ExampleTests {
   public void SamplePointsRejectsCountOutsideItsRange(int count, string caseName) {
     Bundle input = ExampleShapes.Cube(triangles: true).Add("count", count).Add("seed", 17L);
     GspCase.CallExpectError(
-        "example.sample_points", caseName, input, "count must be from 0 to 1000000");
+        "example.sample_points", caseName, input, "count must be from 0 to 1000000",
+        GspStatus.BadInput);
   }
 
   [Fact]
@@ -290,7 +294,8 @@ public class ExampleTests {
         .Add("count", 1)
         .Add("seed", 17L);
     GspCase.CallExpectError(
-        "example.sample_points", "zero_area", input, "the mesh surface area is 0");
+        "example.sample_points", "zero_area", input, "the mesh surface area is 0",
+        GspStatus.FunctionError);
   }
 
   [Fact]
@@ -302,7 +307,7 @@ public class ExampleTests {
         .Add("seed", 17L);
     GspCase.CallExpectError(
         "example.sample_points", "nonfinite_face_area", input,
-        "face 0 has a nonfinite area inf");
+        "face 0 has a nonfinite area inf", GspStatus.FunctionError);
   }
 
   [Fact]
@@ -314,7 +319,7 @@ public class ExampleTests {
         .Add("seed", 17L);
     GspException error = GspCase.CallExpectError(
         "example.sample_points", "nonfinite_total_area", input,
-        "total mesh area became nonfinite at face 3");
+        "total mesh area became nonfinite at face 3", GspStatus.FunctionError);
     Assert.Contains("with area", error.Message);
     Assert.Contains("total is inf", error.Message);
   }

@@ -46,7 +46,7 @@ public class CallWarningContextTests {
     Task late = Task.Run(async () => {
       await release.Task;
       CallWarningContext.Report(new[] { "too late" });
-    });
+    }, TestContext.Current.CancellationToken);
     Assert.Empty(scope.Close());
     release.SetResult();
     await late;

@@ -65,6 +65,7 @@ GSP_FUNCTION("test.sig_ragged_relations", in, out,
 GSP_FUNCTION("test.sig_finite", in, out, gsp::input_points("V")) {}
 GSP_FUNCTION("test.sig_ragged", in, out, gsp::input_ragged("groups")) {}
 GSP_FUNCTION("test.sig_mesh", in, out, gsp::input_mesh()) {}
+GSP_FUNCTION("test.sig_mesh_quads", in, out, gsp::input_mesh().quads()) {}
 GSP_FUNCTION("test.mesh_roundtrip", in, out, gsp::input_mesh(), gsp::output_mesh()) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   gsp::add_mesh(out, mesh);
@@ -198,6 +199,18 @@ GSP_FUNCTION("test.out_mesh_cols", in, out, gsp::output_mesh()) {
   const int32_t faces[5] = {0, 0, 0, 0, 0};
   out.add_f64("V", vertices, 1, 3);
   out.add_i32("F", faces, 1, 5);
+}
+GSP_FUNCTION("test.out_mesh_quads", in, out, gsp::output_mesh().quads()) {
+  const double vertices[9] = {};
+  const int32_t faces[4] = {0, 1, 2, 2};
+  out.add_f64("V", vertices, 3, 3);
+  out.add_i32("F", faces, 1, 4);
+}
+GSP_FUNCTION("test.out_mesh_quads_bad", in, out, gsp::output_mesh().quads()) {
+  const double vertices[9] = {};
+  const int32_t faces[3] = {0, 1, 2};
+  out.add_f64("V", vertices, 3, 3);
+  out.add_i32("F", faces, 1, 3);
 }
 GSP_FUNCTION("test.out_optional", in, out, gsp::output_ragged("groups").optional()) {}
 GSP_FUNCTION("test.out_optional_half", in, out,
@@ -585,6 +598,17 @@ TEST_CASE("signature.read_and_has_faults_are_internal") {
                "column 0");
 }
 
+TEST_CASE("signature.quad_mesh_requires_four_columns_and_accepts_padded_triangles") {
+  const int32_t padded_triangle[4] = {0, 1, 2, 2};
+  CHECK_EQ(support::call("test.sig_mesh_quads",
+                         mesh_input(3, padded_triangle, 1, 4)).status, 0);
+
+  const int32_t triangle[3] = {0, 1, 2};
+  check_result(support::call("test.sig_mesh_quads",
+                             mesh_input(3, triangle, 1, 3)), 3,
+               "test.sig_mesh_quads: input \"F\" must have 4 columns, but its shape is 1 x 3");
+}
+
 TEST_CASE("signature.output_undeclared_missing_dtype_and_shape") {
   check_result(support::call("test.out_undeclared"), 4,
                "test.out_undeclared: the function broke its signature: output \"extra\" is not an "
@@ -645,6 +669,10 @@ TEST_CASE("signature.output_relations_finite_and_pairs") {
   check_result(support::call("test.out_mesh_cols"), 4,
                "test.out_mesh_cols: the function broke its signature: output \"F\" must have 3 or 4 "
                "columns, but its shape is 1 x 5");
+  CHECK_EQ(support::call("test.out_mesh_quads").status, 0);
+  check_result(support::call("test.out_mesh_quads_bad"), 4,
+               "test.out_mesh_quads_bad: the function broke its signature: output \"F\" must have 4 "
+               "columns, but its shape is 1 x 3");
   CHECK_EQ(support::call("test.out_optional").status, 0);
   const support::Result output_reference = support::call("test.out_rows_of_output");
   CHECK_EQ(output_reference.status, 0);

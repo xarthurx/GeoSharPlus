@@ -98,6 +98,16 @@ FAULT_CASE(any_value_on_integers,
            gsp::input("A", gsp::i32).any_value())
 FAULT_CASE(triangles_on_an_array, "triangles property does not apply to array",
            gsp::input_points("V").triangles())
+FAULT_CASE(quads_on_an_array, "quads property does not apply to array",
+           gsp::input("F", gsp::i32).quads())
+FAULT_CASE(triangles_with_other_columns, "triangles property requires exactly 3 columns",
+           gsp::input_mesh().triangles().cols(3, 4))
+FAULT_CASE(quads_with_other_columns, "quads property requires exactly 4 columns",
+           gsp::input_mesh().quads().cols(3))
+FAULT_CASE(triangles_then_quads, "triangles and quads properties cannot be combined",
+           gsp::input_mesh().triangles().quads())
+FAULT_CASE(quads_then_triangles, "triangles and quads properties cannot be combined",
+           gsp::input_mesh().quads().triangles())
 FAULT_CASE(index_of_on_floats, "index_of requires an i32 or i64 array",
            gsp::input_points("V"), gsp::input("I", gsp::f64).index_of("V"))
 FAULT_CASE(fractional_integer_range,
@@ -169,7 +179,7 @@ FAULT_CASE(output_index_of_an_optional_array, "index_of target is optional",
            gsp::output("I", gsp::i32).index_of("V"), gsp::output_points("V").optional())
 
 TEST_CASE("signature_fault.each_declaration_fault_is_a_registry_fault") {
-  CHECK_EQ(fault_cases().size(), size_t{42});
+  CHECK_EQ(fault_cases().size(), size_t{47});
 
   // Each call fails, also a call of a built-in function.
   const support::Result result = support::call("gsp.list");

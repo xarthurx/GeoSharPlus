@@ -216,11 +216,11 @@ GSP_FUNCTION("example.vertex_adjacency", in, out,
 }
 
 // example.mesh_summary: a one-line description of a mesh, and a test for a closed surface.
-//   in:  V f64 n x 3. F i32 m x 3 or m x 4. label string, optional. The default is "mesh".
+//   in:  V f64 n x 3. F i32 m x 4. label string, optional. The default is "mesh".
 //   out: summary string, "<label>: <n> vertices, <m> faces". is_closed bool.
 // A mesh is closed if it has one edge or more and each edge belongs to exactly two faces.
 GSP_FUNCTION("example.mesh_summary", in, out,
-             gsp::input_mesh(),
+             gsp::input_mesh().quads(),
              gsp::input_string("label").optional(),
              gsp::output_string("summary"),
              gsp::output_bool("is_closed")) {
