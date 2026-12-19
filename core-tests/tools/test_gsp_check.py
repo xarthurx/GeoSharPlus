@@ -6,6 +6,7 @@ not start cmake or dotnet.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import sys
@@ -148,19 +149,66 @@ class InterruptedCallTests(TempDirTest):
     """The message for a native call that stopped a test process."""
 
     IN_PROGRESS = (
-        b"2026-12-17T18:58:42Z pid 1 BadInputDoesNotCrash: call in progress: "
-        b'function a.b, case file a.b/one.gspb, changed input: "F": all values are -1\n'
-    )
-    FINISHED = b"2026-12-17T18:58:42Z pid 1 BadInputDoesNotCrash: the check finished. No call is in progress.\n"
-    TRACE = "bin/Debug/net8.0/gsp-last-call.txt"
+        json.dumps(
+            {
+                "event": "start",
+                "id": "call-1",
+                "test": "Replay",
+                "function": "a.b",
+                "case": "a.b/one.gspb",
+                "pass": "second call",
+                "thread": 0,
+            }
+        )
+        + "\n"
+    ).encode()
+    FINISHED = (
+        json.dumps(
+            {
+                "event": "start",
+                "id": "call-1",
+                "test": "Replay",
+                "function": "a.b",
+                "case": "a.b/one.gspb",
+                "pass": "second call",
+                "thread": 0,
+            }
+        )
+        + "\n"
+        + json.dumps({"event": "end", "id": "call-1"})
+        + "\n"
+    ).encode()
+    TRACE = "bin/Debug/net8.0/gsp-last-call-Replay.txt"
 
     def test_a_call_in_progress_is_reported_with_its_file(self) -> None:
         write_files(self.tmp, {self.TRACE: self.IN_PROGRESS})
         messages = gsp.interrupted_calls(self.tmp, time.time() - 60)
         self.assertEqual(len(messages), 1)
         self.assertIn("A native call stopped the test process", messages[0])
-        self.assertIn("function a.b, case file a.b/one.gspb", messages[0])
+        self.assertIn("test Replay, function a.b, case a.b/one.gspb", messages[0])
+        self.assertIn("pass second call, thread 0", messages[0])
         self.assertIn(str(self.tmp / self.TRACE), messages[0])
+
+    def test_each_unmatched_start_is_reported(self) -> None:
+        first = json.loads(self.IN_PROGRESS)
+        second = {**first, "id": "call-2", "function": "a.c", "thread": 1}
+        ended = {**first, "id": "call-3", "function": "a.d"}
+        trace = "\n".join(
+            json.dumps(event)
+            for event in (
+                first,
+                second,
+                ended,
+                {"event": "end", "id": "call-3"},
+            )
+        )
+        write_files(self.tmp, {self.TRACE: (trace + "\n").encode()})
+
+        messages = gsp.interrupted_calls(self.tmp, time.time() - 60)
+
+        self.assertEqual(len(messages), 2)
+        self.assertIn("function a.b", messages[0])
+        self.assertIn("function a.c", messages[1])
 
     def test_a_finished_check_is_not_reported(self) -> None:
         write_files(self.tmp, {self.TRACE: self.FINISHED})

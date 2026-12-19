@@ -4,6 +4,8 @@
 // fault makes each call fail, and the message names all faults. This file is thus its own
 // executable, and one call shows the fault of each function.
 #include <cstdio>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -98,6 +100,38 @@ FAULT_CASE(triangles_on_an_array, "triangles property does not apply to array",
            gsp::input_points("V").triangles())
 FAULT_CASE(index_of_on_floats, "index_of requires an i32 or i64 array",
            gsp::input_points("V"), gsp::input("I", gsp::f64).index_of("V"))
+FAULT_CASE(fractional_integer_range,
+           "integer range bounds must use integer values within the dtype range",
+           gsp::input_scalar("count", gsp::i32).range(0.5, 10.0))
+FAULT_CASE(integer_range_above_dtype,
+           "integer range bounds must use integer values within the dtype range",
+           gsp::input_scalar("count", gsp::i32).range(
+               0, std::numeric_limits<int32_t>::max() + int64_t{1}))
+FAULT_CASE(unsigned_i64_range_above_dtype,
+           "integer range bounds must use integer values within the dtype range",
+           gsp::input_scalar("wide", gsp::i64).range(
+               uint64_t{0}, std::numeric_limits<uint64_t>::max()))
+FAULT_CASE(floating_range_on_i64,
+           "integer range bounds must use integer values within the dtype range",
+           gsp::input_scalar("wide", gsp::i64).range(0.0, 1e18))
+FAULT_CASE(i32_scalar_without_value_policy,
+           "integer scalar input \"count\" needs a declaration: add .range(min, max) for a size or a count, or .any_value() if each value of the dtype is valid, for example a seed",
+           gsp::input_scalar("count", gsp::i32))
+FAULT_CASE(i64_scalar_without_value_policy,
+           "integer scalar input \"seed\" needs a declaration: add .range(min, max) for a size or a count, or .any_value() if each value of the dtype is valid, for example a seed",
+           gsp::input_scalar("seed", gsp::i64))
+FAULT_CASE(i32_scalar_with_range_and_any_value,
+           "integer scalar input \"count\" cannot use both .range() and .any_value()",
+           gsp::input_scalar("count", gsp::i32).range(0, 10).any_value())
+FAULT_CASE(i64_scalar_with_any_value_and_range,
+           "integer scalar input \"seed\" cannot use both .range() and .any_value()",
+           gsp::input_scalar("seed", gsp::i64).any_value().range(-2, 2))
+FAULT_CASE(integer_range_on_f64,
+           "floating-point range bounds must use floating-point values",
+           gsp::input_scalar("wide", gsp::f64).range(0, 1))
+FAULT_CASE(f32_range_above_dtype,
+           "range bounds must be within the f32 dtype range",
+           gsp::input_scalar("value", gsp::f32).range(0.0, 1e39))
 
 // Column counts.
 FAULT_CASE(no_column_count, "cols has no permitted column count", no_columns())
@@ -135,7 +169,7 @@ FAULT_CASE(output_index_of_an_optional_array, "index_of target is optional",
            gsp::output("I", gsp::i32).index_of("V"), gsp::output_points("V").optional())
 
 TEST_CASE("signature_fault.each_declaration_fault_is_a_registry_fault") {
-  CHECK_EQ(fault_cases().size(), size_t{32});
+  CHECK_EQ(fault_cases().size(), size_t{42});
 
   // Each call fails, also a call of a built-in function.
   const support::Result result = support::call("gsp.list");

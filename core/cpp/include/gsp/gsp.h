@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 // GSP_API marks the three exported C functions. GspNative.cmake defines GSP_EXPORTS
@@ -30,9 +31,11 @@
 namespace gsp {
 
 class Reader;
+class Writer;
 
 namespace detail {
 struct Signature;
+struct WriterAccess;
 void attach_signature(Reader& reader, const Signature* signature);
 bool validated_mesh(const Reader& reader, std::string_view prefix);
 bool validated_ragged(const Reader& reader, std::string_view name);
@@ -85,6 +88,7 @@ class WriterError : public Error {
 
 enum class ParamDirection : uint8_t { Input, Output };
 enum class ParamKind : uint8_t { Array, Scalar, String, Ragged, Mesh };
+using RangeBound = std::variant<int64_t, uint64_t, double>;
 
 // A parameter declaration. Names and references point to the supplied string literals.
 // The registrar copies the declaration and compiles its physical array slots.
@@ -95,12 +99,16 @@ struct Param {
   DType dtype = DType::F64;
   std::vector<uint32_t> column_counts;
   std::optional<uint64_t> row_count;
+  std::optional<RangeBound> range_min;
+  std::optional<RangeBound> range_max;
   const char* rows_reference = nullptr;
   const char* index_reference = nullptr;
   bool is_optional = false;
   bool finite = false;
   bool columns_requested = false;
   bool rows_requested = false;
+  bool range_requested = false;
+  bool minimum_exclusive = false;
   bool rows_reference_requested = false;
   bool index_reference_requested = false;
   bool finite_modifier_requested = false;
@@ -112,11 +120,33 @@ struct Param {
   Param cols(uint32_t a, uint32_t b, uint32_t c, uint32_t d) const;
   Param rows(uint64_t count) const;
   Param shape(uint64_t row_count, uint32_t column_count) const;
+  Param range(double minimum, double maximum) const;
+  template <class Minimum, class Maximum,
+            std::enable_if_t<std::is_integral_v<Minimum> && std::is_integral_v<Maximum> &&
+                                 (sizeof(Minimum) <= sizeof(uint64_t)) &&
+                                 (sizeof(Maximum) <= sizeof(uint64_t)),
+                             int> = 0>
+  Param range(Minimum minimum, Maximum maximum) const {
+    return range_bounds(make_range_bound(minimum), make_range_bound(maximum));
+  }
+  Param greater_than(double minimum) const;
   Param rows_of(const char* array_name) const;
   Param index_of(const char* array_name) const;
   Param optional() const;
   Param any_value() const;
   Param triangles() const;
+
+ private:
+  Param range_bounds(RangeBound minimum, RangeBound maximum) const;
+
+  template <class T>
+  static RangeBound make_range_bound(T value) {
+    if constexpr (std::is_signed_v<T>) {
+      return static_cast<int64_t>(value);
+    } else {
+      return static_cast<uint64_t>(value);
+    }
+  }
 };
 
 Param input(const char* name, DType dtype);
@@ -341,6 +371,11 @@ class Writer {
   void add_str(std::string_view name, std::string_view utf8);
   // Adds a list of integer lists as <name>.values and <name>.offsets.
   void add_ragged_i32(std::string_view name, const std::vector<std::vector<int32_t>>& lists);
+  // Adds a warning. It replaces NUL, CR, and LF with spaces and invalid UTF-8 with U+FFFD.
+  // It truncates text over 1024 bytes at a character boundary and adds "...". If a call adds
+  // more than 16 warnings, output keeps the first 15 and uses warning 16 to summarize warnings
+  // after warning 15. Only allocation can fail.
+  void warn(std::string_view message);
 
   // Borrow the output descriptors for signature validation. Data remains owned by Writer.
   std::vector<Reader::Entry> descriptors() const;
@@ -364,6 +399,15 @@ class Writer {
 
   std::vector<Entry> entries_;
   std::set<std::string, std::less<>> names_;
+  std::vector<std::string> warnings_;
+  size_t dropped_warning_count_ = 0;
+
+  void add_raw_core(std::string_view name, DType dtype, const void* data,
+                    size_t rows, size_t cols);
+  void* alloc_raw_impl(std::string_view name, DType dtype, size_t rows,
+                       size_t cols, bool allow_reserved);
+
+  friend struct detail::WriterAccess;
 };
 
 namespace detail {

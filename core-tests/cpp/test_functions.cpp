@@ -34,7 +34,7 @@ GSP_FUNCTION("test.no_input", in, out, gsp::output_scalar("answer", gsp::i32)) {
 }
 
 GSP_FUNCTION("test.throw_error", in, out,
-             gsp::input_scalar("value", gsp::i32).optional()) {
+             gsp::input_scalar("value", gsp::i32).optional().any_value()) {
   const int32_t value = in.scalar_or<int32_t>("value", 7);
   throw gsp::Error("the value " + std::to_string(value) + " is not valid");
 }
@@ -53,6 +53,88 @@ GSP_FUNCTION("test.throw_int", in, out) {
 
 GSP_FUNCTION("test.throw_bad_alloc", in, out) {
   throw std::bad_alloc();
+}
+
+GSP_FUNCTION("test.warn", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{42});
+  out.warn("1 vertex has no incident face; its adjacency list is empty.");
+  out.warn("the result is still defined");
+}
+
+GSP_FUNCTION("test.warn_many", in, out,
+             gsp::input_scalar("count", gsp::i32).range(0, 1000),
+             gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  const int32_t count = in.scalar<int32_t>("count");
+  for (int32_t i = 0; i < count; ++i) {
+    out.warn("warning " + std::to_string(i));
+  }
+}
+
+GSP_FUNCTION("test.warn_maximum", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  for (int i = 0; i < 16; ++i) {
+    out.warn(std::string(1024, 'x'));
+  }
+}
+
+GSP_FUNCTION("test.warn_long", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn(std::string(1025, 'x'));
+}
+
+GSP_FUNCTION("test.warn_multibyte_cut", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  std::string message(1020, 'x');
+  message += "\xE2\x82\xAC";
+  message += "end";
+  out.warn(message);
+}
+
+GSP_FUNCTION("test.warn_replacement_expands", in, out,
+             gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn(std::string(342, static_cast<char>(0xFF)));
+}
+
+GSP_FUNCTION("test.warn_empty", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn("");
+}
+
+GSP_FUNCTION("test.warn_newline", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn("two\nlines");
+}
+
+GSP_FUNCTION("test.warn_nul", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn(std::string_view("n\0u\rl\nx", 7));
+}
+
+GSP_FUNCTION("test.warn_bad_utf8", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  std::string message = "bad";
+  message.push_back(static_cast<char>(0xFF));
+  message += "after/";
+  message.append("\xE0\x80\x80", 3);
+  message += "/";
+  message.append("\xED\xA0\x80", 3);
+  message += "/";
+  message.append("\xF4\x90\x80\x80", 4);
+  message += "valid/\xC3\xA9/\xE2\x82\xAC/\xF0\x9F\x8C\x8D";
+  out.warn(message);
+}
+
+GSP_FUNCTION("test.warn_truncated_utf8", in, out,
+             gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.warn(std::string_view("pre\xE2\x82x", 6));
+}
+
+GSP_FUNCTION("test.reserved_output", in, out, gsp::output_scalar("answer", gsp::i32)) {
+  out.add_scalar("answer", int32_t{1});
+  out.add_scalar("__private", int32_t{2});
 }
 
 // A second array with the same name is a programming error.

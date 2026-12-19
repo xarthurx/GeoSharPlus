@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using Xunit;
 
@@ -19,6 +20,51 @@ public class GenericChecksTests {
     CoreTestSupport.WriteSuccessCase(folder.Path, "example.test", "good", input, expected);
     NativeAccess native = Access((_, _) => Ok(expected), "example.test");
     Assert.Empty(GenericChecks.Replay(folder.Path, native));
+  }
+
+  [Fact]
+  public void ReplayReportsWarningsThatDifferFromTheRecordedCase() {
+    using var folder = new TemporaryFolder();
+    Bundle expected = Bundle.Parse(
+        new Bundle().Add("__warnings", "one isolated vertex").ToBytes());
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "warning", new Bundle(), expected);
+    Bundle actual = new Bundle();
+
+    var failures = GenericChecks.Replay(
+        folder.Path, Access((_, _) => Ok(actual), "example.test"));
+
+    Assert.Contains(failures, line => line.Contains("warning count differs", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void ReplayCrashTraceNamesItsCaseAndLeavesTheStartOpen() {
+    using var folder = new TemporaryFolder();
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "test.throw_runtime_error", "crash", new Bundle(), new Bundle());
+    string tracePath = Path.Combine(folder.Path, "gsp-last-call-Replay.txt");
+    NativeAccess crashing = Access(
+        static (_, _) => throw new AccessViolationException("simulated native crash"),
+        "test.throw_runtime_error");
+
+    Assert.Throws<AccessViolationException>(() =>
+        GenericChecks.Replay(folder.Path, crashing, tracePath));
+
+    string[] records = File.ReadAllLines(tracePath);
+    using JsonDocument call = JsonDocument.Parse(records[^1]);
+    JsonElement start = call.RootElement;
+    Assert.Equal("start", start.GetProperty("event").GetString());
+    Assert.Equal("Replay", start.GetProperty("test").GetString());
+    Assert.Equal("test.throw_runtime_error", start.GetProperty("function").GetString());
+    Assert.Equal("test.throw_runtime_error/crash.gspb", start.GetProperty("case").GetString());
+    Assert.Equal("first", start.GetProperty("pass").GetString());
+    string callId = start.GetProperty("id").GetString()!;
+    foreach (string line in records) {
+      using JsonDocument record = JsonDocument.Parse(line);
+      if (record.RootElement.GetProperty("event").GetString() == "end") {
+        Assert.NotEqual(callId, record.RootElement.GetProperty("id").GetString());
+      }
+    }
   }
 
   [Fact]
@@ -290,6 +336,67 @@ public class GenericChecksTests {
   }
 
   [Fact]
+  public void ThreadsCompareWarningsInEveryOutput() {
+    using var folder = new TemporaryFolder();
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "case", new Bundle(), new Bundle());
+    int call = 0;
+    NativeAccess native = Access((_, _) => {
+      string warning = Interlocked.Increment(ref call) == 1 ? "reference" : "worker";
+      Bundle output = Bundle.Parse(new Bundle().Add("__warnings", warning).ToBytes());
+      return Ok(output);
+    }, "example.test");
+
+    var failures = GenericChecks.ThreadsGiveTheSameOutput(folder.Path, native, 1, 1);
+
+    Assert.Contains(failures, line => line.Contains("warning 1 differs", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void BadInputProbesDeclaredMinimumAndMaximum() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle();
+    CoreTestSupport.WriteSuccessCase(folder.Path, "example.test", "iterations", input, new Bundle());
+    string tracePath = Path.Combine(folder.Path, "trace.txt");
+    const string description = "{\"functions\":[{\"name\":\"example.test\",\"inputs\":[{" +
+        "\"name\":\"iterations\",\"kind\":\"scalar\",\"dtype\":\"i32\",\"optional\":true," +
+        "\"range\":{\"min\":0,\"max\":10,\"min_exclusive\":false}},{" +
+        "\"name\":\"id\",\"kind\":\"scalar\",\"dtype\":\"i64\",\"optional\":true," +
+        "\"range\":{\"min\":9007199254740993,\"max\":9223372036854775806,\"min_exclusive\":false}}]}]}";
+    var seen = new List<int>();
+    var seenLong = new List<long>();
+    NativeAccess native = new NativeAccess(
+        (function, bytes) => {
+          if (function == "gsp.describe") {
+            return Ok(new Bundle().Add("json", description));
+          }
+          if (bytes.Length == 0) {
+            return Error(3, "empty input");
+          }
+          Bundle changed = Bundle.Parse(bytes);
+          if (changed.Has("iterations") && changed.TypeOf("iterations") == DType.I32 &&
+              changed.Rows("iterations") == 1 && changed.Cols("iterations") == 1) {
+            seen.Add(changed.GetInt("iterations"));
+          }
+          if (changed.Has("id") && changed.TypeOf("id") == DType.I64 &&
+              changed.Rows("id") == 1 && changed.Cols("id") == 1) {
+            seenLong.Add(changed.GetLong("id"));
+          }
+          return Error(3, "bad input");
+        },
+        () => new[] { "gsp.describe", "example.test" });
+
+    var failures = GenericChecks.BadInputDoesNotCrash(
+        folder.Path, native, TimeSpan.FromSeconds(1), tracePath);
+
+    Assert.Empty(failures);
+    Assert.Contains(-1, seen);
+    Assert.Contains(11, seen);
+    Assert.Contains(9007199254740992L, seenLong);
+    Assert.Contains(long.MaxValue, seenLong);
+  }
+
+  [Fact]
   public void ThreadsReportAFailedReferenceCallWithoutStartingWorkers() {
     using var folder = new TemporaryFolder();
     CoreTestSupport.WriteSuccessCase(
@@ -358,14 +465,26 @@ public class GenericChecksTests {
     NativeAccess correct = Access((_, _) => Ok(new Bundle()), "example.test");
     Assert.Empty(GenericChecks.BadInputDoesNotCrash(
         folder.Path, correct, TimeSpan.FromSeconds(1), tracePath));
-    Assert.Contains("the check finished", File.ReadAllText(tracePath), StringComparison.Ordinal);
+    string[] records = File.ReadAllLines(tracePath);
+    var active = new HashSet<string>(StringComparer.Ordinal);
+    foreach (string line in records) {
+      using JsonDocument record = JsonDocument.Parse(line);
+      string eventName = record.RootElement.GetProperty("event").GetString()!;
+      string id = record.RootElement.GetProperty("id").GetString()!;
+      if (eventName == "start") {
+        Assert.True(active.Add(id));
+      } else {
+        Assert.True(active.Remove(id));
+      }
+    }
+    Assert.Empty(active);
   }
 
   private static NativeAccess Access(
       Func<string, byte[], (int Status, byte[] Output)> call, params string[] functions) =>
       new NativeAccess(call, () => functions);
 
-  private static (int Status, byte[] Output) Ok(Bundle output) => (0, output.ToBytes());
+  private static (int Status, byte[] Output) Ok(Bundle output) => (0, output.ToBytesWithWarnings());
 
   // A fake function with a cache whose key is wrong. The result is s * k. The cache keeps
   // k for each s, so its key does not have the input k. A later call with the same s and a

@@ -19,21 +19,25 @@ public class GspGenericTests {
   [Fact]
   public void Replay() {
     SkipIfTheRunRecords();
-    FailIfNeeded(nameof(Replay), GenericChecks.Replay(CasesDirectory(), NativeAccess.Real));
+    FailIfNeeded(nameof(Replay), GenericChecks.Replay(
+        CasesDirectory(), NativeAccess.Real, TracePath(nameof(Replay))));
   }
 
   [Fact]
   public void EachFunctionHasACase() {
     SkipIfTheRunRecords();
     FailIfNeeded(nameof(EachFunctionHasACase),
-                 GenericChecks.EachFunctionHasACase(CasesDirectory(), NativeAccess.Real));
+                 GenericChecks.EachFunctionHasACase(
+                     CasesDirectory(), NativeAccess.Real, TracePath(nameof(EachFunctionHasACase))));
   }
 
   [Fact]
   public void ThreadsGiveTheSameOutput() {
     SkipIfTheRunRecords();
     FailIfNeeded(nameof(ThreadsGiveTheSameOutput),
-                 GenericChecks.ThreadsGiveTheSameOutput(CasesDirectory(), NativeAccess.Real));
+                 GenericChecks.ThreadsGiveTheSameOutput(
+                     CasesDirectory(), NativeAccess.Real,
+                     tracePath: TracePath(nameof(ThreadsGiveTheSameOutput))));
   }
 
   [Fact]
@@ -42,7 +46,7 @@ public class GspGenericTests {
     FailIfNeeded(nameof(BadInputDoesNotCrash),
                  GenericChecks.BadInputDoesNotCrash(
                      CasesDirectory(), NativeAccess.Real, TimeLimit(),
-                     Path.Combine(AppContext.BaseDirectory, "gsp-last-call.txt")));
+                     TracePath(nameof(BadInputDoesNotCrash))));
   }
 
   // A run with GSP_RECORD_DIR writes case files while the tests run. The generic tests
@@ -80,6 +84,9 @@ public class GspGenericTests {
     throw new InvalidOperationException(
         $"Set {CasesVariable} to an absolute cases folder path or set the {CasesMetadata} assembly metadata.");
   }
+
+  private static string TracePath(string check) =>
+      Path.Combine(AppContext.BaseDirectory, $"gsp-last-call-{check}.txt");
 
   private static TimeSpan TimeLimit() {
     string? value = Environment.GetEnvironmentVariable(TimeoutVariable);

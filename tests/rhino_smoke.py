@@ -152,6 +152,18 @@ def main():
             solved.branches(0), CUBE_NEIGHBORS, "the neighbors of the cube vertices"
         )
 
+    def vertex_adjacency_warns_for_an_unreferenced_vertex():
+        mesh = gsp.make_mesh(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 2, 2)], [(0, 1, 2)]
+        )
+        solved = plugin.solve("VertexAdjacencyComponent", [mesh])
+        gsp.expect_equal(
+            solved.warnings,
+            ["1 vertex has no incident face; its adjacency list is empty."],
+            "the unreferenced vertex warning",
+        )
+        gsp.expect_equal(solved.branches(0), [[1, 2], [0, 2], [0, 1], []], "adjacency")
+
     def transform_points():
         points = [point(1, 2, 3), point(-1, 0, 2)]
         move = Rhino.Geometry.Transform.Translation(5.0, -3.0, 2.0)
@@ -262,6 +274,10 @@ def main():
         "Vertex Normals: a quad mesh becomes triangles", vertex_normals_of_a_quad_mesh
     )
     report.run("Vertex Adjacency: a unit cube", vertex_adjacency_of_a_cube)
+    report.run(
+        "Vertex Adjacency: an unreferenced vertex warning",
+        vertex_adjacency_warns_for_an_unreferenced_vertex,
+    )
     report.run("Transform Points: a translation and a rotation", transform_points)
     report.run(
         "Transform Points: a native error shows on the component",

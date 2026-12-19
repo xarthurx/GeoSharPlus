@@ -11,6 +11,7 @@
 #include <map>
 #include <new>
 #include <numeric>
+#include <utility>
 
 // GspNative.cmake passes the content of core/VERSION.
 #ifndef GSP_CORE_VERSION
@@ -28,6 +29,9 @@ constexpr uint64_t kHeaderSize = 16;
 constexpr uint64_t kEntrySize = 40;
 constexpr uint64_t kMaxNameLength = 255;
 constexpr uint64_t kMaxU64 = std::numeric_limits<uint64_t>::max();
+constexpr size_t kMaxWarnings = 16;
+constexpr size_t kMaxWarningBytes = 1024;
+constexpr std::string_view kWarningsName = "__warnings";
 constexpr char kMagic[4] = {'G', 'S', 'P', 'B'};
 
 // Returns the element size in bytes. Returns 0 if the dtype is not in the SPEC table.
@@ -83,6 +87,110 @@ std::string quote(std::string_view text) {
 
 std::string shape(uint64_t rows, uint64_t cols) {
   return std::to_string(rows) + " x " + std::to_string(cols);
+}
+
+size_t valid_utf8_character_length(std::string_view text, size_t position) {
+  const auto byte = [text](size_t index) { return static_cast<unsigned char>(text[index]); };
+  const unsigned char first = byte(position);
+  if (first < 0x80) {
+    return 1;
+  }
+  const auto continuation = [text, byte, position](size_t offset) {
+    return offset < text.size() - position &&
+           (byte(position + offset) & 0xC0) == 0x80;
+  };
+  if (first >= 0xC2 && first <= 0xDF) {
+    return continuation(1) ? 2 : 0;
+  }
+  if (first >= 0xE0 && first <= 0xEF && continuation(1) && continuation(2)) {
+    const bool overlong = first == 0xE0 && byte(position + 1) < 0xA0;
+    const bool surrogate = first == 0xED && byte(position + 1) > 0x9F;
+    return !overlong && !surrogate ? 3 : 0;
+  }
+  if (first >= 0xF0 && first <= 0xF4 && continuation(1) && continuation(2) &&
+      continuation(3)) {
+    const bool overlong = first == 0xF0 && byte(position + 1) < 0x90;
+    const bool too_large = first == 0xF4 && byte(position + 1) > 0x8F;
+    return !overlong && !too_large ? 4 : 0;
+  }
+  return 0;
+}
+
+size_t invalid_utf8_subsequence_length(std::string_view text, size_t position) {
+  const auto byte = [text](size_t index) { return static_cast<unsigned char>(text[index]); };
+  const unsigned char first = byte(position);
+  size_t length = 0;
+  if (first >= 0xC2 && first <= 0xDF) {
+    length = 2;
+  } else if (first >= 0xE0 && first <= 0xEF) {
+    length = 3;
+  } else if (first >= 0xF0 && first <= 0xF4) {
+    length = 4;
+  } else {
+    return 1;
+  }
+
+  size_t consumed = 1;
+  for (size_t offset = 1; offset < length && offset < text.size() - position; ++offset) {
+    const unsigned char next = byte(position + offset);
+    if ((next & 0xC0) != 0x80) {
+      break;
+    }
+    if (offset == 1 && ((first == 0xE0 && next < 0xA0) ||
+                        (first == 0xED && next > 0x9F) ||
+                        (first == 0xF0 && next < 0x90) ||
+                        (first == 0xF4 && next > 0x8F))) {
+      break;
+    }
+    ++consumed;
+  }
+  return consumed;
+}
+
+std::string normalize_warning(std::string_view message) {
+  constexpr std::string_view replacement = "\xEF\xBF\xBD";
+  std::string normalized;
+  normalized.reserve(std::min(message.size(), kMaxWarningBytes + 1));
+
+  bool too_long = false;
+  for (size_t position = 0; position < message.size();) {
+    const unsigned char byte = static_cast<unsigned char>(message[position]);
+    std::string_view part;
+    size_t consumed = 1;
+    char space = ' ';
+    if (byte == 0 || byte == '\r' || byte == '\n') {
+      part = std::string_view(&space, 1);
+    } else if (byte < 0x80) {
+      part = message.substr(position, 1);
+    } else {
+      const size_t character_length = valid_utf8_character_length(message, position);
+      if (character_length == 0) {
+        part = replacement;
+        consumed = invalid_utf8_subsequence_length(message, position);
+      } else {
+        part = message.substr(position, character_length);
+        consumed = character_length;
+      }
+    }
+
+    if (part.size() > kMaxWarningBytes - normalized.size()) {
+      too_long = true;
+      break;
+    }
+    normalized.append(part.data(), part.size());
+    position += consumed;
+  }
+
+  if (too_long) {
+    size_t prefix_length = std::min(normalized.size(), kMaxWarningBytes - 3);
+    while (prefix_length > 0 && prefix_length < normalized.size() &&
+           (static_cast<unsigned char>(normalized[prefix_length]) & 0xC0) == 0x80) {
+      --prefix_length;
+    }
+    normalized.resize(prefix_length);
+    normalized += "...";
+  }
+  return normalized;
 }
 
 // Computes rows * cols * element size. Returns false if the result overflows 64 bits.
@@ -314,11 +422,22 @@ std::vector<std::vector<int32_t>> Reader::ragged_i32(std::string_view name) cons
 }
 
 void* Writer::alloc_raw(std::string_view name, DType dtype, size_t rows, size_t cols) {
+  return alloc_raw_impl(name, dtype, rows, cols, false);
+}
+
+void* Writer::alloc_raw_impl(std::string_view name,
+                             DType dtype,
+                             size_t rows,
+                             size_t cols,
+                             bool allow_reserved) {
   const uint64_t element = element_size(static_cast<uint32_t>(dtype));
   uint64_t bytes = 0;
   if (name.empty() || name.size() > kMaxNameLength) {
     throw WriterError("output " + quote(name) + " has a name of " + std::to_string(name.size()) +
                       " bytes, but a name has 1 to 255 bytes");
+  }
+  if (!allow_reserved && name.starts_with("__")) {
+    throw WriterError("output " + quote(name) + " uses a reserved name that starts with __");
   }
   if (element == 0) {
     throw WriterError("output " + quote(name) + " has an unknown dtype");
@@ -354,6 +473,22 @@ void Writer::add_raw(std::string_view name,
   }
 }
 
+void Writer::add_raw_core(std::string_view name,
+                          DType dtype,
+                          const void* data,
+                          size_t rows,
+                          size_t cols) {
+  if (data == nullptr && rows != 0 && cols != 0) {
+    throw WriterError("output " + quote(name) + " has a NULL data pointer, but its shape is " +
+                      shape(rows, cols));
+  }
+  void* storage = alloc_raw_impl(name, dtype, rows, cols, true);
+  const uint64_t bytes = entries_.back().bytes;
+  if (bytes > 0) {
+    std::memcpy(storage, data, bytes);
+  }
+}
+
 void Writer::add_str(std::string_view name, std::string_view utf8) {
   add_raw(name, DType::U8, utf8.data(), utf8.size(), 1);
 }
@@ -381,6 +516,51 @@ void Writer::add_ragged_i32(std::string_view name,
   }
   *offsets = position;
 }
+
+void Writer::warn(std::string_view message) {
+  std::string normalized = normalize_warning(message);
+  if (normalized.empty()) {
+    return;
+  }
+  if (warnings_.size() < kMaxWarnings) {
+    warnings_.emplace_back(std::move(normalized));
+  } else {
+    ++dropped_warning_count_;
+  }
+}
+
+namespace detail {
+
+void WriterAccess::append_warnings(Writer& writer) {
+  if (writer.warnings_.empty()) {
+    return;
+  }
+  std::string text;
+  const size_t retained_count = writer.dropped_warning_count_ == 0
+                                    ? writer.warnings_.size()
+                                    : kMaxWarnings - 1;
+  for (size_t i = 0; i < retained_count; ++i) {
+    if (!text.empty()) {
+      text.push_back('\n');
+    }
+    text += writer.warnings_[i];
+  }
+  if (writer.dropped_warning_count_ != 0) {
+    if (!text.empty()) {
+      text.push_back('\n');
+    }
+    text += std::to_string(writer.dropped_warning_count_ + 1);
+    text += " more warnings are not shown.";
+  }
+  writer.add_raw_core(kWarningsName, DType::U8,
+                      reinterpret_cast<const uint8_t*>(text.data()), text.size(), 1);
+}
+
+void WriterAccess::echo_entry(Writer& writer, const Reader::Entry& entry) {
+  writer.add_raw_core(entry.name, entry.dtype, entry.data, entry.rows, entry.cols);
+}
+
+}  // namespace detail
 
 uint64_t Writer::byte_size() const {
   uint64_t size = kHeaderSize + kEntrySize * entries_.size();

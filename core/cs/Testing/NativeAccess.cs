@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using static System.FormattableString;
 
 namespace Gsp;
@@ -58,7 +59,7 @@ internal sealed class NativeAccess {
       (status, output) = _callRaw(function, input);
     } catch (GspException e) when (e.Status == GspStatus.LibraryError) {
       throw;
-    } catch (Exception e) {
+    } catch (Exception e) when (!IsFatalException(e)) {
       return NativeResult.Broken(
           NativeResult.NoStatus, $"the call threw {e.GetType().Name}: {e.Message}");
     }
@@ -80,6 +81,12 @@ internal sealed class NativeAccess {
     }
     return NativeResult.Failed(status, Encoding.UTF8.GetString(output));
   }
+
+  // These exceptions can mean that native code or the process has failed. Do not turn them
+  // into an ordinary test result; the call trace must keep its unmatched start record.
+  internal static bool IsFatalException(Exception error) =>
+      error is AccessViolationException or OutOfMemoryException or StackOverflowException or
+          ThreadAbortException;
 }
 
 // The result of one call through NativeAccess. Exactly one of these is true:

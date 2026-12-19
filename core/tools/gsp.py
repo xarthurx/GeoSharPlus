@@ -393,10 +393,10 @@ def apply_update(root: Path, new_core: Path, force: bool, dry_run: bool) -> int:
             for path in paths:
                 print(f"  {label}: {path}")
     notes_file = new_core / "UPGRADING.md"
-    if old_version and notes_file.is_file():
+    if notes_file.is_file():
         try:
             text = notes_file.read_text(encoding="utf-8", errors="replace")
-            notes = upgrade_notes(text, old_version, new_version)
+            notes = upgrade_notes(text, old_version or "0.0.0", new_version)
         except ValueError as exc:
             notes = []
             print(f"The tool cannot select the upgrade notes: {exc}.")
@@ -993,6 +993,9 @@ def interface_parameter_row(
         raise ToolError(f"gsp.describe has an unknown parameter kind: {kind!r}")
     if not isinstance(name, str):
         raise ToolError("gsp.describe has a parameter without a string name")
+    any_value = parameter.get("any_value")
+    if type(any_value) is not bool:
+        raise ToolError(f"gsp.describe has an invalid any_value property for {name!r}")
     cols = parameter.get("cols")
     if not isinstance(cols, list) or not all(type(value) is int for value in cols):
         raise ToolError(f"gsp.describe has invalid column counts for {name!r}")
@@ -1001,11 +1004,13 @@ def interface_parameter_row(
         prefix = f"{name}." if name else ""
         arrays = f"{prefix}V, {prefix}F"
         dtype = "V: f64; F: i32"
-        shape = f"V: n × 3; F: m × {interface_columns(cols)}"
+        shape = f"V: any × 3; F: any × {interface_columns(cols)}"
     elif kind == "ragged":
         arrays = f"{name}.values, {name}.offsets"
         dtype = "i32"
-        shape = "values: n × 1; offsets: k + 1 × 1"
+        rows_of = parameter.get("rows_of")
+        offset_rows = f"rows of {rows_of} + 1" if rows_of is not None else "any"
+        shape = f"values: any × 1; offsets: {offset_rows} × 1"
     elif kind == "scalar":
         arrays = name
         dtype = str(parameter.get("dtype"))
@@ -1013,12 +1018,16 @@ def interface_parameter_row(
     elif kind == "string":
         arrays = name
         dtype = "u8"
-        shape = "n × 1"
+        shape = "any × 1"
     else:
         arrays = name
         dtype = str(parameter.get("dtype"))
         rows = parameter.get("rows")
-        row_count = str(rows) if rows is not None else "n"
+        rows_of = parameter.get("rows_of")
+        if rows_of is not None:
+            row_count = f"rows of {rows_of}"
+        else:
+            row_count = str(rows) if rows is not None else "any"
         shape = f"{row_count} × {interface_columns(cols)}"
 
     properties = []
@@ -1033,10 +1042,26 @@ def interface_parameter_row(
     index_of = parameter.get("index_of")
     if index_of is not None:
         properties.append(f"index_of={index_of}")
+    value_range = parameter.get("range")
+    if value_range is not None:
+        if not isinstance(value_range, dict):
+            raise ToolError(f"gsp.describe has an invalid range for {name!r}")
+        minimum = value_range.get("min")
+        maximum = value_range.get("max")
+        minimum_text = "any" if minimum is None else str(minimum)
+        maximum_text = "any" if maximum is None else str(maximum)
+        left = "(" if value_range.get("min_exclusive") is True else "["
+        properties.append(f"range={left}{minimum_text}, {maximum_text}]")
     float_values = kind == "mesh" or (
         kind in {"array", "scalar"} and dtype in {"f64", "f32"}
     )
-    if float_values:
+    integer_scalar_input = direction == "input" and kind == "scalar" and dtype in {
+        "i32",
+        "i64",
+    }
+    if integer_scalar_input and any_value:
+        properties.append("any value")
+    elif float_values:
         properties.append("finite" if parameter.get("finite") is True else "any_value")
     return (direction, arrays, str(kind), dtype, shape, ", ".join(properties) or "none")
 
@@ -1326,31 +1351,45 @@ def check_steps(root: Path) -> list[Step]:
 
 # core/cs/Testing/GspCase.cs reads this variable. A test run with it records case files.
 RECORD_VARIABLE = "GSP_RECORD_DIR"
-TRACE_NAME = "gsp-last-call.txt"
-# core/cs/Testing/CallTrace.cs writes this text for a call that started and did not end.
-TRACE_MARKER = "call in progress"
+TRACE_GLOB = "gsp-last-call*.txt"
 
 
 def interrupted_calls(project: Path, since: float) -> list[str]:
-    """Return a message for each native call that a test process did not finish.
+    """Return a message for each native call with no matching end event.
 
-    The generic test BadInputDoesNotCrash writes gsp-last-call.txt in the output
-    folder of the test project before each native call. If the file still names a
-    call after the test run, native code stopped the process or did not return.
-    A file that is older than `since` (seconds) is from an earlier run.
+    Generic checks write JSON lines to a trace file before and after every call.
+    A start record without an end record means that the process stopped or the
+    call did not return. A file older than `since` is from an earlier run.
     """
     messages: list[str] = []
-    for path in sorted(project.glob(f"bin/**/{TRACE_NAME}")):
+    for path in sorted(project.glob(f"bin/**/{TRACE_GLOB}")):
         try:
             if path.stat().st_mtime < since:
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
-        if TRACE_MARKER in text:
+        active: dict[str, dict[str, object]] = {}
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+                continue
+            call_id = event["id"]
+            if event.get("event") == "start":
+                active[call_id] = event
+            elif event.get("event") == "end":
+                active.pop(call_id, None)
+        for event in active.values():
+            context = ", ".join(
+                f"{key} {event.get(key, '?')}"
+                for key in ("test", "function", "case", "pass", "thread")
+            )
             messages.append(
                 "A native call stopped the test process or did not return.\n"
-                f"  {path}:\n  {text}"
+                f"  {path}: call in progress: {context}"
             )
     return messages
 

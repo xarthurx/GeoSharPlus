@@ -133,6 +133,49 @@ public class BundleFormatTests {
   }
 
   [Fact]
+  public void WarningsAreReadFromTheReservedArrayAndHiddenFromEntries() {
+    byte[] bytes = new Bundle().Add("answer", 42)
+        .Add("__warnings", "first warning\nsecond warning")
+        .ToBytes();
+
+    Bundle parsed = Bundle.Parse(bytes);
+
+    Assert.Equal(new[] { "answer" }, parsed.Names);
+    Assert.Equal(new[] { "first warning", "second warning" }, parsed.Warnings);
+    Assert.Equal(bytes, parsed.ToBytesWithWarnings());
+    Assert.Empty(Bundle.Parse(parsed.ToBytes()).Warnings);
+  }
+
+  [Fact]
+  public void RejectsMalformedWarningArrays() {
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", new[] { 1 }).ToBytes(),
+        "must have type u8 and 1 column");
+    CoreTestSupport.AssertBadInputContains(
+        CoreTestSupport.RawBundle(new RawBundleEntry(
+            "__warnings", (uint)DType.U8, 1, 1, new byte[] { 0xFF })),
+        "not valid UTF-8");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", new string('x', 1025)).ToBytes(),
+        "1 to 1024 UTF-8 bytes");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", string.Join("\n", Enumerable.Repeat("x", 17))).ToBytes(),
+        "maximum is 16");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", "").ToBytes(),
+        "is empty");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", "first\n").ToBytes(),
+        "1 to 1024 UTF-8 bytes");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", new string('x', 16 * 1024 + 16)).ToBytes(),
+        "maximum is 16399");
+    CoreTestSupport.AssertBadInputContains(
+        new Bundle().Add("__warnings", "bad\0text").ToBytes(),
+        "no NUL");
+  }
+
+  [Fact]
   public void AccessorsReportMissingTypeShapeAndRaggedOffsetErrors() {
     Bundle bundle = CoreTestSupport.UnitSquare();
     GspException missing = Assert.Throws<GspException>(() => bundle.GetDoubles("N"));

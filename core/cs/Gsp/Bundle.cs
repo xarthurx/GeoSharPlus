@@ -45,12 +45,19 @@ internal readonly struct BundleEntry {
 // copy them. A bundle is not safe for concurrent changes. Threads can read one bundle at
 // the same time if no thread changes it.
 internal sealed class Bundle {
+  private const string WarningsName = "__warnings";
+  private const int MaxWarningCount = 16;
+  private const int MaxWarningBytes = 1024;
+  private const int MaxWarningsBytes = MaxWarningCount * MaxWarningBytes + MaxWarningCount - 1;
+  private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
   private readonly List<BundleEntry> _entries = new List<BundleEntry>();
   private readonly List<string> _names = new List<string>();
   private readonly Dictionary<string, int> _indexOf =
       new Dictionary<string, int>(StringComparer.Ordinal);
   private readonly ReadOnlyCollection<BundleEntry> _entriesView;
   private readonly ReadOnlyCollection<string> _namesView;
+  private IReadOnlyList<string> _warnings = Array.Empty<string>();
 
   public Bundle() {
     _entriesView = _entries.AsReadOnly();
@@ -161,6 +168,9 @@ internal sealed class Bundle {
 
   public int Count => _entries.Count;
 
+  // Warnings returned by the native function. The reserved array is not in Entries or Names.
+  public IReadOnlyList<string> Warnings => _warnings;
+
   public DType TypeOf(string name) => Find(name).DType;
 
   // The row count and the column count. The format stores them as 64-bit values without a
@@ -230,9 +240,24 @@ internal sealed class Bundle {
     return lists;
   }
 
-  // Returns the binary form of SPEC section 3. The bytes are those that the C++ Writer
-  // gives for the same entries.
+  // Serializes the arrays of this bundle. Warnings are output metadata and are never sent
+  // back as inputs by Native.Call.
   public byte[] ToBytes() => BundleFormat.Write(_entries);
+
+  // Serializes output warnings as the reserved array. Case files and test doubles use this
+  // path. Native.Call uses ToBytes and therefore never echoes warnings into an input.
+  internal byte[] ToBytesWithWarnings() {
+    if (_warnings.Count == 0) {
+      return BundleFormat.Write(_entries);
+    }
+    var entries = new List<BundleEntry>(_entries.Count + 1);
+    entries.AddRange(_entries);
+    byte[] nameBytes = Encoding.ASCII.GetBytes(WarningsName);
+    byte[] data = StrictUtf8.GetBytes(string.Join("\n", _warnings));
+    entries.Add(new BundleEntry(WarningsName, nameBytes, DType.U8,
+                                (ulong)data.Length, 1, data));
+    return BundleFormat.Write(entries);
+  }
 
   // Reads the binary form. Applies each validation rule of SPEC section 3 and throws
   // GspException (BadInput) for a bundle that is not valid. Each array is a new copy, so
@@ -240,9 +265,64 @@ internal sealed class Bundle {
   public static Bundle Parse(ReadOnlySpan<byte> bytes) {
     Bundle bundle = new Bundle();
     foreach (BundleEntry entry in BundleFormat.Parse(bytes)) {
-      bundle.Store(entry);
+      if (entry.Name == WarningsName) {
+        bundle.SetWarnings(ParseWarnings(entry));
+      } else {
+        bundle.Store(entry);
+      }
     }
     return bundle;
+  }
+
+  // Sets warnings on a bundle that represents a native result or a case-file result.
+  internal void SetWarnings(IReadOnlyList<string> warnings) {
+    ArgumentNullException.ThrowIfNull(warnings);
+    if (warnings.Count > MaxWarningCount) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} has {warnings.Count} warnings, but the maximum is {MaxWarningCount}"));
+    }
+    var copied = new string[warnings.Count];
+    for (int i = 0; i < warnings.Count; i++) {
+      string warning = warnings[i] ?? throw Bad(Invariant($"warning {i + 1} in {Quote(WarningsName)} is null"));
+      int byteCount = StrictUtf8.GetByteCount(warning);
+      if (byteCount == 0 || byteCount > MaxWarningBytes || warning.IndexOfAny(new[] { '\0', '\r', '\n' }) >= 0) {
+        throw Bad(Invariant($"warning {i + 1} in {Quote(WarningsName)} must have 1 to {MaxWarningBytes} UTF-8 bytes and no NUL or line break"));
+      }
+      copied[i] = warning;
+    }
+    _warnings = Array.AsReadOnly(copied);
+  }
+
+  private static IReadOnlyList<string> ParseWarnings(BundleEntry entry) {
+    if (entry.DType != DType.U8 || entry.Cols != 1) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} must have type u8 and 1 column"));
+    }
+    byte[] data = (byte[])entry.Data;
+    if (data.Length == 0) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} is empty, but each warning has 1 to {MaxWarningBytes} UTF-8 bytes"));
+    }
+    if (data.Length > MaxWarningsBytes) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} has {data.Length} bytes, but the maximum is {MaxWarningsBytes}"));
+    }
+    string text;
+    try {
+      text = StrictUtf8.GetString(data);
+    } catch (DecoderFallbackException) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} is not valid UTF-8"));
+    }
+    string[] warnings = text.Split('\n');
+    if (warnings.Length > MaxWarningCount) {
+      throw Bad(Invariant($"the reserved array {Quote(WarningsName)} has {warnings.Length} warnings, but the maximum is {MaxWarningCount}"));
+    }
+    var result = new string[warnings.Length];
+    for (int i = 0; i < warnings.Length; i++) {
+      string warning = warnings[i];
+      if (warning.Length == 0 || StrictUtf8.GetByteCount(warning) > MaxWarningBytes ||
+          warning.IndexOfAny(new[] { '\0', '\r' }) >= 0) {
+        throw Bad(Invariant($"warning {i + 1} in {Quote(WarningsName)} must have 1 to {MaxWarningBytes} UTF-8 bytes and no NUL or carriage return"));
+      }
+      result[i] = warning;
+    }
+    return Array.AsReadOnly(result);
   }
 
   // The element size of a dtype in bytes.

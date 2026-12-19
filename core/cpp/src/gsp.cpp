@@ -140,7 +140,7 @@ void builtin_info(const Reader&, Writer& out) {
 
 void builtin_echo(const Reader& in, Writer& out) {
   for (const Reader::Entry& entry : in.entries()) {
-    out.add_raw(entry.name, entry.dtype, entry.data, entry.rows, entry.cols);
+    detail::WriterAccess::echo_entry(out, entry);
   }
 }
 
@@ -279,6 +279,7 @@ int32_t dispatch(const char* name,
         return internal_failure(name, "the function broke its signature: ", failure, out, out_len);
       }
     }
+    detail::WriterAccess::append_warnings(writer);
     const uint64_t size = writer.byte_size();
     auto* buffer = static_cast<uint8_t*>(std::malloc(size));
     if (buffer == nullptr) {

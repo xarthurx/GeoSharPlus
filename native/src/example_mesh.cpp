@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <random>
 #include <span>
@@ -125,11 +126,11 @@ GSP_FUNCTION("example.mesh_centroid", in, out,
 
 // example.vertex_normals: area-weighted unit normals at the vertices of a triangle mesh.
 //   in:  V f64 n x 3. F i32 m x 3.
-//   out: N f64 n x 3. A vertex with no faces, or with a normal sum of zero, gets (0, 0, 0).
+//   out: N f64 n x 3. A vertex with no defined normal gets NaN in all three values.
 // This function shows the Eigen adapters: gsp::map reads without a copy, gsp::add writes.
 GSP_FUNCTION("example.vertex_normals", in, out,
              gsp::input_mesh().triangles(),
-             gsp::output_points("N").rows_of("V")) {
+             gsp::output_points("N").rows_of("V").any_value()) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const auto V = gsp::map(mesh.V);
   const auto& F = mesh.F;
@@ -146,11 +147,42 @@ GSP_FUNCTION("example.vertex_normals", in, out,
       N.row(F(f, k)) += normal;
     }
   }
+  size_t zero_sums = 0;
+  size_t nonfinite_sums = 0;
   for (Eigen::Index v = 0; v < N.rows(); ++v) {
-    const double length = N.row(v).norm();
-    if (length > 0.0) {
+    // norm() is fast. Its squares overflow or underflow only for extreme sums, and then
+    // stableNorm() computes the same length without them. stableNorm() for each vertex made
+    // this function 35% slower.
+    double length = N.row(v).norm();
+    if (!std::isfinite(length) || length == 0.0) {
+      length = N.row(v).stableNorm();
+    }
+    if (!std::isfinite(length)) {
+      N.row(v).setConstant(std::numeric_limits<double>::quiet_NaN());
+      ++nonfinite_sums;
+    } else if (length == 0.0) {
+      N.row(v).setConstant(std::numeric_limits<double>::quiet_NaN());
+      ++zero_sums;
+    } else {
       N.row(v) /= length;
     }
+  }
+
+  if (zero_sums == 1) {
+    out.warn("3 N values are undefined at 1 vertex because its incident face-normal "
+             "sum is zero.");
+  } else if (zero_sums > 1) {
+    out.warn(std::to_string(3 * zero_sums) + " N values are undefined at " +
+             std::to_string(zero_sums) +
+             " vertices because their incident face-normal sums are zero.");
+  }
+  if (nonfinite_sums == 1) {
+    out.warn("3 N values are undefined at 1 vertex because its incident face-normal "
+             "sum is nonfinite.");
+  } else if (nonfinite_sums > 1) {
+    out.warn(std::to_string(3 * nonfinite_sums) + " N values are undefined at " +
+             std::to_string(nonfinite_sums) +
+             " vertices because their incident face-normal sums are nonfinite.");
   }
 
   gsp::add(out, "N", N);
@@ -163,9 +195,23 @@ GSP_FUNCTION("example.vertex_normals", in, out,
 // The diagonals of a quad are not edges.
 GSP_FUNCTION("example.vertex_adjacency", in, out,
              gsp::input_mesh(),
-             gsp::output_ragged("adjacency")) {
+             gsp::output_ragged("adjacency").rows_of("V").index_of("V")) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const Adjacency adjacency = make_vertex_adjacency(mesh);
+  std::vector<bool> referenced(mesh.V.rows, false);
+  for (size_t face = 0; face < mesh.F.rows; ++face) {
+    for (size_t column = 0; column < mesh.F.cols; ++column) {
+      referenced[static_cast<size_t>(mesh.F(face, column))] = true;
+    }
+  }
+  const size_t unused = static_cast<size_t>(
+      std::count(referenced.begin(), referenced.end(), false));
+  if (unused == 1) {
+    out.warn("1 vertex has no incident face; its adjacency list is empty.");
+  } else if (unused > 1) {
+    out.warn(std::to_string(unused) +
+             " vertices have no incident face; their adjacency lists are empty.");
+  }
   out.add_ragged_i32("adjacency", adjacency);
 }
 
@@ -208,15 +254,13 @@ GSP_FUNCTION("example.mesh_summary", in, out,
 GSP_FUNCTION("example.smooth_scalar", in, out,
              gsp::input_mesh(),
              gsp::input("S", gsp::f64).cols(1).rows_of("V"),
-             gsp::input_scalar("iterations", gsp::i32).optional(),
+             // This caps work at 1,000 passes; at 100,000 vertices, that is 100 million updates.
+             // Two value buffers use about 1.6 MB at 100,000 vertices, plus cached adjacency.
+             gsp::input_scalar("iterations", gsp::i32).range(0, 1000).optional(),
              gsp::output("S", gsp::f64).cols(1).rows_of("V")) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const auto values = in.f64("S", 1);
   const int32_t iterations = in.scalar_or<int32_t>("iterations", 1);
-  if (iterations < 0 || iterations > 1000) {
-    throw gsp::Error("iterations must be from 0 to 1000, but it is " +
-                     std::to_string(iterations));
-  }
 
   static gsp::Cache<Adjacency> adjacency_cache;
   gsp::CacheKey key;
@@ -264,15 +308,14 @@ GSP_FUNCTION("example.smooth_scalar", in, out,
 // different platforms.
 GSP_FUNCTION("example.sample_points", in, out,
              gsp::input_mesh().triangles(),
-             gsp::input_scalar("count", gsp::i32),
-             gsp::input_scalar("seed", gsp::i64),
+             // The two output arrays use 28 MB at this limit, before bundle copies.
+             // This limit also caps sample generation at one million points per call.
+             gsp::input_scalar("count", gsp::i32).range(0, 1000000),
+             gsp::input_scalar("seed", gsp::i64).any_value(),
              gsp::output_points("P"),
              gsp::output("face", gsp::i32).cols(1).rows_of("P").index_of("F")) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const int32_t count = in.scalar<int32_t>("count");
-  if (count < 0 || count > 1000000) {
-    throw gsp::Error("count must be from 0 to 1000000, but it is " + std::to_string(count));
-  }
   if (count == 0) {
     out.add_f64("P", nullptr, 0, 3);
     out.add_i32("face", nullptr, 0, 1);

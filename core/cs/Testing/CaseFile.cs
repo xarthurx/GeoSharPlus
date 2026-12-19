@@ -130,6 +130,7 @@ internal sealed class CaseFile {
       foreach (BundleEntry entry in Output.Entries) {
         bundle.AddEntry(OutputPrefix + entry.Name, entry.DType, entry.Data, entry.Rows, entry.Cols);
       }
+      bundle.SetWarnings(Output.Warnings);
     }
     if (HasExplicitRtol) {
       bundle.Add(RtolEntry, Rtol);
@@ -143,7 +144,7 @@ internal sealed class CaseFile {
     return bundle;
   }
 
-  public byte[] ToBytes() => ToBundle().ToBytes();
+  public byte[] ToBytes() => ToBundle().ToBytesWithWarnings();
 
   // Reads a case from a bundle. Throws GspException (BadInput) if the bundle is not a valid case.
   public static CaseFile FromBundle(Bundle bundle) {
@@ -206,11 +207,15 @@ internal sealed class CaseFile {
       throw Malformed(Invariant($"the case has the entry \"__error\" and {output.Count} ") +
                       "\"out/\" entries. A case that expects an error has no \"out/\" entries");
     }
+    if (error is not null && bundle.Warnings.Count > 0) {
+      throw Malformed("the case has the entry \"__error\" and warnings. A case that expects an error has no warnings");
+    }
     if (loose is not null) {
       if (LooseProblem(output, loose) is { } problem) {
         throw Malformed(problem);
       }
     }
+    output.SetWarnings(bundle.Warnings);
     return new CaseFile(function, input, error is null ? output : null, error, rtol, atol, loose);
   }
 

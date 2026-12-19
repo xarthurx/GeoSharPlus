@@ -45,11 +45,16 @@ repository and then run `gsp.py update`.
    input array that is not declared, and it rejects an output array that is
    not declared.
 3. Put each condition that a declaration can express into the declaration:
-   the dtype, the column counts, `rows_of`, `index_of` and the mesh kind. The
-   core then rejects a bad input before your code runs.
-4. Validate in your code each condition that a declaration cannot express,
-   for example a range of values. Throw `gsp::Error` with a specific message.
-   Include the values that are wrong.
+   the dtype, the column counts, `rows_of`, `index_of`, value ranges and the
+   mesh kind. The core then rejects a bad input before your code runs.
+4. Reject an input only if the function cannot give a correct result for any
+   part of it, or if the input can crash native code. If only part of the
+   result is undefined, compute the defined parts and mark each undefined
+   value with NaN or infinity. Declare `.any_value()` on that output. Add a
+   warning with the number of undefined values and the reason. Do not use 0
+   or another valid-looking value for an undefined value. Add one warning for
+   each cause, with the number of affected values. Do not add one warning for
+   each value.
 5. Do not catch exceptions to hide them. The dispatcher catches all
    exceptions and returns them to C# as an error.
 6. Do not use global variables or static variables that a call can change.
@@ -70,7 +75,7 @@ repository and then run `gsp.py update`.
 | `gsp::input("S", gsp::f64).cols(1)` | `S` | dtype, column count, finite values |
 | `gsp::input("M", gsp::f64).shape(4, 4)` | `M` | dtype, exact shape, finite values |
 | `gsp::input_points("P")` | `P` | `f64`, 3 columns, finite values |
-| `gsp::input_scalar("count", gsp::i32)` | `count` | dtype, 1 x 1 |
+| `gsp::input_scalar("count", gsp::i32)` | `count` | dtype, 1 x 1. An `i32` or `i64` input scalar also needs `.range(min, max)` or `.any_value()`. |
 | `gsp::input_bool("flip")` | `flip` | `u8`, 1 x 1 |
 | `gsp::input_string("label")` | `label` | `u8`, 1 column |
 | `gsp::input_ragged("groups")` | `groups.values`, `groups.offsets` | `i32`, the rules for the offsets |
@@ -87,11 +92,32 @@ Properties that you add to a declaration:
 |---|---|
 | `.cols(3)`, `.cols(3, 4)` | The permitted column counts. |
 | `.rows(4)`, `.shape(4, 4)` | An exact row count, or an exact shape. |
-| `.rows_of("V")` | The array has one row for each row of `V`. |
-| `.index_of("V")` | Each value is a row index of `V`. Use it for each array of indices. |
+| `.rows_of("V")` | An array has one row for each row of `V`. A list of integer lists has one list for each row of `V`. |
+| `.index_of("V")` | Each value is a row index of `V`. For a list of integer lists, this applies to each list value. |
+| `.range(min, max)` | Each value is within the inclusive minimum and maximum. |
+| `.greater_than(min)` | Each floating-point value is greater than the minimum. |
 | `.optional()` | The parameter can be absent. Test it with the name of an array: `in.has("label")`, `in.has("groups.values")` for a list of integer lists, `in.has("V")` for a mesh. |
-| `.any_value()` | NaN and infinity are permitted. |
+| `.any_value()` | For floating-point values, NaN and infinity are permitted. A range still checks each finite value. For an `i32` or `i64` input scalar, every value of the dtype is valid. Do not combine it with `.range()`. |
 | `.triangles()` | For a mesh: `F` must have 3 columns. |
+
+### Value ranges
+
+Declare a range for every input size, such as a count or an iteration count.
+Each `i32` or `i64` scalar input needs `.range(min, max)` or `.any_value()`.
+Use a range for a size or a count. Use `.any_value()` only if each value of
+the dtype is valid, for example for a seed. Do not use both properties.
+`input_bool`, integer arrays, and outputs do not need this rule. The core checks
+each input before the function runs and checks each output value after it runs.
+Input failures have status 3. Output failures have status 4. The message names
+the array, the value, and the declared range.
+
+Choose the maximum from the memory use and run time of the largest supported
+call. Add a C++ comment beside each size range. State why its maximum is safe.
+Keep a floating-point positive constraint in the declaration with
+`.greater_than(0.0)`. Use integer bounds for integer dtypes and floating-point
+bounds for `f32` and `f64`. Keep bounds within the dtype limits. An `f32` bound
+must be finite and within the `f32` range. An `f64` bound must be finite. Do
+not repeat a range check in the function body.
 
 Example:
 
@@ -103,14 +129,11 @@ Example:
 GSP_FUNCTION("example.scale_free_vertices", in, out,
              gsp::input_mesh(),
              gsp::input("fixed", gsp::i32).cols(1).index_of("V"),
-             gsp::input_scalar("factor", gsp::f64),
+             gsp::input_scalar("factor", gsp::f64).greater_than(0.0),
              gsp::output_points("P").rows_of("V")) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const auto fixed = in.i32("fixed");            // each index is valid
   const double factor = in.scalar<double>("factor");
-  if (factor <= 0.0) {
-    throw gsp::Error("factor must be larger than 0, but it is " + std::to_string(factor));
-  }
   ...
   gsp::add(out, "P", result);
 }
@@ -139,6 +162,9 @@ const std::shared_ptr<const Factorization> factorization =
   same value.
 - Do not pass a handle to a cached value to C#. C# sends the inputs again in
   each call, and the cache finds the value.
+- Put validation that depends only on cached inputs inside the cache factory.
+  A cache hit then skips that validation. Keep validation that depends on
+  other inputs outside the factory.
 - A key keeps a copy of its inputs, and each call compares it. Use a cache
   only for a step that costs much more than a copy of its inputs.
 - Do not call `get_or_make` with the same key from the code that makes the
@@ -148,6 +174,10 @@ The test `Replay` finds a key that does not have each input. For that, the
 case files of the function need two cases or more with the same cached part
 and a different other input.
 
+In the igMesh trial, a call with 100,000 vertices took 220 ms when validation
+ran before the cache lookup. It took 46 ms when validation moved inside the
+factory. Use the cache factory for checks that depend only on cached data.
+
 ## Rules for C# code
 
 1. Call native code only with `Gsp.Native.Call(name, bundle)`.
@@ -156,7 +186,8 @@ and a different other input.
 3. Convert Rhino geometry with the Rhino extension methods of `Bundle`:
    `AddMesh`, `GetMesh`, `AddPoints`, `GetPoints`, `AddTransform`.
 4. Derive Grasshopper components from `GspComponent` and override `Solve`.
-   `GspComponent` shows a `GspException` as a component error.
+   `GspComponent` shows a `GspException` as a component error and each native
+   warning as a component warning. Do not add warning-specific component code.
 5. Keep `ExcludeAssets="runtime"` on the `RhinoCommon` and `Grasshopper`
    package references. Rhino supplies these assemblies at run time.
 6. Do not change the accessibility of the `Gsp` types. Each plugin compiles
@@ -218,11 +249,11 @@ then compares only the dtype and the column count of that array. Random
 numbers from a library are such a reason. `ThreadsGiveTheSameOutput` always
 compares all values, so each function must be deterministic on one platform.
 
-If native code stops the test process, `dotnet test` waits for about 60
-seconds, prints `[FATAL ERROR] Xunit.Sdk.TestPipelineException` and gives no
-other reason. The file `gsp-last-call.txt` in the test output folder then
-names the function and the changed input of the last call. `gsp.py check`
-prints that line.
+Each generic test writes a JSONL trace before and after each native call. A
+start event names the test, function, case, pass and thread. If native code
+stops the test process, `dotnet test` can print
+`[FATAL ERROR] Xunit.Sdk.TestPipelineException` without the case name.
+`gsp.py check` then prints every start event that has no matching end event.
 
 Limits of these tests:
 

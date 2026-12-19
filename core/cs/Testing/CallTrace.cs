@@ -1,20 +1,21 @@
 #nullable enable
-// GeoSharPlus core: the trace file that names the native call in progress.
+// GeoSharPlus core: JSONL records for native calls in a generic check.
 using System;
-using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.Json;
+using System.Threading;
 
 namespace Gsp;
 
-// A file with one line: the call that is in progress. If native code stops the process, the
-// file names the call that did it.
+// Each start record names one native call. If native code stops the process, it has no end
+// record. A reader can then list each call that was active at the stop.
 internal sealed class CallTrace : IDisposable {
   private readonly FileStream _stream;
+  private readonly object _gate = new object();
   private readonly string _checkName;
 
-  // Creates the file, or makes an existing file empty. Other processes can read the file
-  // and delete it while it is open.
+  // Creates a new trace file for one check. Other processes can read it while it is open.
   public CallTrace(string path, string checkName) {
     ArgumentNullException.ThrowIfNull(path);
     ArgumentNullException.ThrowIfNull(checkName);
@@ -27,24 +28,47 @@ internal sealed class CallTrace : IDisposable {
     _checkName = checkName;
   }
 
-  // Replaces the content of the file with the line for the call that starts now.
-  public void BeforeCall(string function, string caseFile, string change) =>
-      Replace($"call in progress: function {function}, case file {caseFile}, changed input: {change}");
-
-  // Replaces the content of the file with the line for a check that ended normally.
-  public void Finished() => Replace("the check finished. No call is in progress.");
+  // Writes a start record and returns a scope. Call Complete only after the native call
+  // returns. Dispose does not write an end record, so an exception leaves the call visible.
+  public CallScope Start(string function, string caseFile, string pass, int thread = 0) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(caseFile);
+    ArgumentNullException.ThrowIfNull(pass);
+    string id = Guid.NewGuid().ToString("N");
+    Write(new { @event = "start", id, test = _checkName, function,
+                @case = caseFile, @pass = pass, thread });
+    return new CallScope(this, id);
+  }
 
   public void Dispose() => _stream.Dispose();
 
-  // Writes the line and gives it to the operating system. The line then survives a stop of
-  // this process.
-  private void Replace(string text) {
-    string time = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-    string processId = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
-    byte[] bytes = Encoding.UTF8.GetBytes($"{time} pid {processId} {_checkName}: {text}\n");
-    _stream.SetLength(0);
-    _stream.Position = 0;
-    _stream.Write(bytes, 0, bytes.Length);
-    _stream.Flush();
+  private void End(string id) => Write(new { @event = "end", id });
+
+  private void Write(object record) {
+    byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(record) + "\n");
+    lock (_gate) {
+      _stream.Write(bytes, 0, bytes.Length);
+      _stream.Flush();
+    }
+  }
+
+  // A scope marks one native call as complete only when Complete is called.
+  internal sealed class CallScope : IDisposable {
+    private readonly CallTrace _owner;
+    private readonly string _id;
+    private int _completed;
+
+    internal CallScope(CallTrace owner, string id) {
+      _owner = owner;
+      _id = id;
+    }
+
+    public void Complete() {
+      if (Interlocked.Exchange(ref _completed, 1) == 0) {
+        _owner.End(_id);
+      }
+    }
+
+    public void Dispose() { }
   }
 }

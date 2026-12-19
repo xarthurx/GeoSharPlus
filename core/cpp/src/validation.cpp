@@ -145,6 +145,151 @@ std::string column_text(const std::vector<size_t>& columns) {
   return result;
 }
 
+std::string range_number_text(const RangeBound& bound) {
+  return std::visit([](auto value) { return number_text(value); }, bound);
+}
+
+std::string range_text(const Param& param) {
+  if (param.range_min && param.range_max) {
+    if (param.minimum_exclusive) {
+      return "greater than " + range_number_text(*param.range_min) + " and at most " +
+             range_number_text(*param.range_max);
+    }
+    if (*param.range_min == *param.range_max) {
+      return "equal to " + range_number_text(*param.range_min);
+    }
+    return "from " + range_number_text(*param.range_min) + " to " +
+           range_number_text(*param.range_max);
+  }
+  if (param.range_min) {
+    return std::string(param.minimum_exclusive ? "greater than " : "at least ") +
+           range_number_text(*param.range_min);
+  }
+  return "at most " + range_number_text(*param.range_max);
+}
+
+int compare_signed_double(int64_t integer, double floating) {
+  const double limit = std::ldexp(1.0, 63);
+  if (floating >= limit) {
+    return -1;
+  }
+  if (floating < -limit) {
+    return 1;
+  }
+  double whole = 0.0;
+  const double fraction = std::modf(floating, &whole);
+  const int64_t whole_integer = static_cast<int64_t>(whole);
+  if (integer < whole_integer) {
+    return -1;
+  }
+  if (integer > whole_integer) {
+    return 1;
+  }
+  return fraction > 0.0 ? -1 : fraction < 0.0 ? 1 : 0;
+}
+
+int compare_signed_unsigned(int64_t signed_value, uint64_t unsigned_value) {
+  if (signed_value < 0) {
+    return -1;
+  }
+  const uint64_t converted = static_cast<uint64_t>(signed_value);
+  return converted < unsigned_value ? -1 : converted > unsigned_value ? 1 : 0;
+}
+
+int compare_unsigned_double(uint64_t integer, double floating) {
+  if (floating < 0.0) {
+    return 1;
+  }
+  if (floating >= std::ldexp(1.0, 64)) {
+    return -1;
+  }
+  double whole = 0.0;
+  const double fraction = std::modf(floating, &whole);
+  const uint64_t whole_integer = static_cast<uint64_t>(whole);
+  if (integer < whole_integer) {
+    return -1;
+  }
+  if (integer > whole_integer) {
+    return 1;
+  }
+  return fraction > 0.0 ? -1 : fraction < 0.0 ? 1 : 0;
+}
+
+int compare_range_value(int64_t value, int64_t bound) {
+  return value < bound ? -1 : value > bound ? 1 : 0;
+}
+
+int compare_range_value(int64_t value, uint64_t bound) {
+  return compare_signed_unsigned(value, bound);
+}
+
+int compare_range_value(int64_t value, double bound) {
+  return compare_signed_double(value, bound);
+}
+
+int compare_range_value(double value, int64_t bound) {
+  return -compare_signed_double(bound, value);
+}
+
+int compare_range_value(double value, uint64_t bound) {
+  return -compare_unsigned_double(bound, value);
+}
+
+int compare_range_value(double value, double bound) {
+  return value < bound ? -1 : value > bound ? 1 : 0;
+}
+
+template <class T>
+int compare_to_range_bound(T value, const RangeBound& bound) {
+  if constexpr (std::is_floating_point_v<T>) {
+    return std::visit([value](auto range_bound) {
+      return compare_range_value(static_cast<double>(value), range_bound);
+    }, bound);
+  } else {
+    return std::visit([value](auto range_bound) {
+      return compare_range_value(static_cast<int64_t>(value), range_bound);
+    }, bound);
+  }
+}
+
+template <class T>
+bool value_in_range(T value, const Param& param) {
+  if constexpr (std::is_floating_point_v<T>) {
+    if (!std::isfinite(value)) {
+      return !param.finite;
+    }
+  }
+  if (param.range_min) {
+    const int comparison = compare_to_range_bound(value, *param.range_min);
+    if (comparison < 0 || (comparison == 0 && param.minimum_exclusive)) {
+      return false;
+    }
+  }
+  if (param.range_max && compare_to_range_bound(value, *param.range_max) > 0) {
+    return false;
+  }
+  return true;
+}
+
+template <class T>
+bool check_range(const T* data,
+                 size_t count,
+                 const Param& param,
+                 const std::string& prefix,
+                 const Reader::Entry& entry,
+                 std::string& failure) {
+  for (size_t i = 0; i < count; ++i) {
+    if (!value_in_range(data[i], param)) {
+      failure = prefix + " has the value " + number_text(data[i]) + " at row " +
+                std::to_string(i / entry.cols) + ", column " +
+                std::to_string(i % entry.cols) + ", but " +
+                std::string(entry.name) + " must be " + range_text(param);
+      return false;
+    }
+  }
+  return true;
+}
+
 // The four scans below read each value of an array one time. Their loops have no branch,
 // so the compiler can use vector instructions. A scan only says if the array is correct.
 // If it is not, a second loop finds the first value that is wrong.
@@ -248,7 +393,15 @@ bool check_slot(const Signature& signature,
                 ", but " + quote_text(target_slot.name) + " is missing";
       return false;
     }
-    if (entry.rows != target->rows) {
+    if (param.kind == ParamKind::Ragged && slot.role == ArrayRole::RaggedOffsets) {
+      const uint64_t list_count = entry.rows == 0 ? 0 : entry.rows - 1;
+      if (list_count != target->rows) {
+        failure = prefix + " must have one list for each row of " +
+                  quote_text(target_slot.name) + " (" + std::to_string(target->rows) +
+                  " rows), but it has " + std::to_string(list_count) + " lists";
+        return false;
+      }
+    } else if (entry.rows != target->rows) {
       failure = prefix + " must have one row for each row of " + quote_text(target_slot.name) +
                 " (" + std::to_string(target->rows) + " rows), but it has " +
                 std::to_string(entry.rows) + " rows";
@@ -310,7 +463,10 @@ bool check_slot(const Signature& signature,
       if (!std::isfinite(data[i])) {
         failure = prefix + " has the value " + number_text(data[i]) + " at row " +
                   std::to_string(i / entry.cols) + ", column " + std::to_string(i % entry.cols) +
-                  ", but the function accepts only finite values";
+                  (param.range_requested
+                       ? ", but " + std::string(entry.name) + " must be " + range_text(param) +
+                             " and must be finite"
+                       : ", but the function accepts only finite values");
         return false;
       }
     }
@@ -321,9 +477,39 @@ bool check_slot(const Signature& signature,
       if (!std::isfinite(data[i])) {
         failure = prefix + " has the value " + number_text(data[i]) + " at row " +
                   std::to_string(i / entry.cols) + ", column " + std::to_string(i % entry.cols) +
-                  ", but the function accepts only finite values";
+                  (param.range_requested
+                       ? ", but " + std::string(entry.name) + " must be " + range_text(param) +
+                             " and must be finite"
+                       : ", but the function accepts only finite values");
         return false;
       }
+    }
+  }
+  if (param.range_requested) {
+    if (entry.dtype == DType::F64 &&
+        !check_range(static_cast<const double*>(entry.data), value_count, param, prefix,
+                     entry, failure)) {
+      return false;
+    }
+    if (entry.dtype == DType::F32 &&
+        !check_range(static_cast<const float*>(entry.data), value_count, param, prefix,
+                     entry, failure)) {
+      return false;
+    }
+    if (entry.dtype == DType::I32 &&
+        !check_range(static_cast<const int32_t*>(entry.data), value_count, param, prefix,
+                     entry, failure)) {
+      return false;
+    }
+    if (entry.dtype == DType::I64 &&
+        !check_range(static_cast<const int64_t*>(entry.data), value_count, param, prefix,
+                     entry, failure)) {
+      return false;
+    }
+    if (entry.dtype == DType::U8 &&
+        !check_range(static_cast<const uint8_t*>(entry.data), value_count, param, prefix,
+                     entry, failure)) {
+      return false;
     }
   }
   return true;

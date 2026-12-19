@@ -11,6 +11,12 @@
 
 namespace gsp::detail {
 
+// Core-only access to output names that native functions must not write.
+struct WriterAccess {
+  static void append_warnings(Writer& writer);
+  static void echo_entry(Writer& writer, const Reader::Entry& entry);
+};
+
 enum class ArrayRole : uint8_t { Single, RaggedValues, RaggedOffsets, MeshVertices, MeshFaces };
 
 struct ArrayTarget {

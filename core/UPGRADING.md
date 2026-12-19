@@ -28,7 +28,8 @@ the tag `v1.1.0`.
 
 ### Procedure: move a version 1 plugin to version 2
 
-Do the work on a branch. Keep the version 1 folders until step 9.
+Do the work on a branch. Keep the version 1 folders until the first `check`
+passes. Delete them only after that check.
 
 1. Get a checkout of GeoSharPlus at the tag `v2.0.0`. This procedure calls its
    path `<gsp>`.
@@ -37,15 +38,36 @@ Do the work on a branch. Keep the version 1 folders until step 9.
    The command creates `core/` and `gsp.lock`.
 3. Create `Directory.Build.props` in the root. Set `GspNativeName` to a name
    that no other plugin uses, for example `IgMeshNative`.
-4. Copy `<gsp>/native/CMakeLists.txt` and `<gsp>/native/CMakePresets.json` to
-   `native/`. Change the target name to the value of `GspNativeName`. Move the
-   C++ sources of the plugin to `native/src/`. If the plugin uses vcpkg, move
-   `vcpkg.json` to `native/` and remove `flatbuffers` from it.
+4. Copy `<gsp>/native/CMakeLists.txt`,
+   `<gsp>/native/CMakePresets.json` and
+   `<gsp>/native/cmake/FindOrFetchEigen.cmake` to the matching paths in
+   `native/`. `CMakeLists.txt` includes this CMake file. Change the target name
+   to the value of `GspNativeName`. Move the C++ sources of the plugin to
+   `native/src/`.
+   If the plugin uses vcpkg:
+   - Set the environment variable `VCPKG_ROOT` to the vcpkg checkout.
+   - Put `native/vcpkg.json` in manifest mode. Include a `builtin-baseline`.
+     Remove `flatbuffers` from the dependencies.
+   - In each configure preset, set
+     `CMAKE_TOOLCHAIN_FILE` to
+     `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`.
+   - Set `VCPKG_TARGET_TRIPLET` to `arm64-osx` for macOS or
+     `x64-windows-static-md` for Windows.
+   - Remove the `FindOrFetchEigen.cmake` include from
+     `native/CMakeLists.txt`. Add `find_package(Eigen3 CONFIG REQUIRED)` and
+     `find_package(libigl CONFIG REQUIRED)`. Link `Eigen3::Eigen` and
+     `igl::igl_core` to the native target.
+   For a plugin without vcpkg, keep the copied `FindOrFetchEigen.cmake` include.
+   This helper finds Eigen 3 or downloads it if it is not installed.
 5. Convert each exported C++ function. Use the first table below. Declare
    each input and each output in the signature. `core/AGENTS.md` has the table
    of the declarations.
 6. Convert the C# code. Use the second table below. Delete the classes that
-   contain `DllImport` declarations.
+   contain `DllImport` declarations. If a version 1 component keeps a native
+   handle or a mesh in a `static` field, remove the field. All instances of
+   the component share a `static` field, so two instances on one canvas can
+   use the data of each other. The core cache replaces the field: the
+   component sends its inputs in each call.
 7. Change the plugin project file:
    - Remove the reference to `GeoSharPlusNET` and to `Google.FlatBuffers`.
    - Set `GspRhino` and `GspGrasshopper` to `true`.
@@ -56,11 +78,14 @@ Do the work on a branch. Keep the version 1 folders until step 9.
    each function and record its case file. `core/AGENTS.md` gives the
    procedure. Then write the interface listing:
    `python3 core/tools/gsp.py interface`
-9. Delete the version 1 folders and files: `GeoSharPlusCPP/`,
+9. Run `python3 core/tools/gsp.py check`. Do not delete the version 1 files
+   until this first check passes.
+10. Delete the version 1 folders and files: `GeoSharPlusCPP/`,
    `GeoSharPlusNET/`, `generated/`, `cppPrebuild/`,
    `scripts/sync-upstream.ps1` and `UPSTREAM_FILES.md`.
-10. Run `python3 core/tools/gsp.py check`. All steps must pass.
-11. Write `tests/rhino_smoke.py` from `<gsp>/tests/rhino_smoke.py`, with one
+11. Run `python3 core/tools/gsp.py check` again. All steps must pass after the
+    version 1 files are gone.
+12. Write `tests/rhino_smoke.py` from `<gsp>/tests/rhino_smoke.py`, with one
     test for each component. Start Rhino 8 and run
     `python3 core/tools/gsp_rhino.py`. Do this on Windows and on macOS.
     `core/AGENTS.md` has the rules.
@@ -76,12 +101,13 @@ Do the work on a branch. Keep the version 1 folders until step 9.
 | An array of vertex indices | Declare `gsp::input("indices", gsp::i32).cols(1).index_of("V")`. Read with `in.i32("indices")`. |
 | `GS::deserializeNestedIntArray(...)` | Declare `gsp::input_ragged("lists")`. Read with `in.ragged_i32("lists")`. |
 | An added parameter such as `double threshold` | Declare `gsp::input_scalar("threshold", gsp::f64)`. Read with `in.scalar<double>("threshold")`. |
+| An added integer size or count such as `count` | Declare `gsp::input_scalar("count", gsp::i32).range(min, max)`. Use `.any_value()` only if every value of the dtype is valid. |
 | A parameter `const char* filename` | Declare `gsp::input_string("path")`. Read with `in.str("path")`. |
 | `GS::serializeMesh(mesh, *outBuffer, *outSize)` | Declare `gsp::output_mesh()`. Write with `gsp::add_mesh(out, V, F)`. |
 | Two or more output buffers | Two or more declared outputs in `out` |
 | `return false;` | `throw gsp::Error("<what is wrong, with the values>")` |
 | A global cache and a handle that C# keeps | A `gsp::Cache` in the function. C# sends the inputs again in each call. |
-| Random numbers without a seed | Declare `gsp::input_scalar("seed", gsp::i64)`. Make a new generator from the seed in each call. |
+| Random numbers without a seed | Declare `gsp::input_scalar("seed", gsp::i64).any_value()`. Make a new generator from the seed in each call. |
 
 Version 1 functions did not validate the vertex indices of the faces. In
 version 2, `gsp::input_mesh()` and `index_of` make the core validate them

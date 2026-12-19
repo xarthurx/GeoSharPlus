@@ -26,6 +26,21 @@ Bytes scale_input(size_t rows, double factor) {
   return writer.to_bytes();
 }
 
+Bytes warning_count_input(int32_t count) {
+  gsp::Writer writer;
+  writer.add_scalar("count", count);
+  return writer.to_bytes();
+}
+
+Bytes reserved_name_input(std::string_view name) {
+  gsp::Writer writer;
+  writer.add_str(std::string(name.size(), 'x'), "payload");
+  Bytes bytes = writer.to_bytes();
+  const size_t name_offset = support::get_u32(bytes, support::entry_field(0, support::kNameOff));
+  std::memcpy(bytes.data() + name_offset, name.data(), name.size());
+  return bytes;
+}
+
 std::vector<std::string> split_lines(const std::string& text) {
   std::vector<std::string> lines;
   size_t begin = 0;
@@ -66,6 +81,144 @@ TEST_CASE("dispatcher.status_ok") {
   CHECK_EQ(support::call("test.no_input", gsp::Writer().to_bytes()).status, 0);
   const uint8_t byte = 0;
   CHECK_EQ(support::call("test.no_input", &byte, 0).status, 0);
+}
+
+TEST_CASE("dispatcher.warnings_are_reserved_output_and_keep_status_ok") {
+  const support::Result warned = support::call("test.warn");
+  CHECK_EQ(warned.status, 0);
+  const gsp::Reader reader(warned.bytes.data(), warned.bytes.size());
+  CHECK(reader.names() == (std::vector<std::string>{
+      "answer", "__warnings"}));
+  CHECK_EQ(reader.scalar<int32_t>("answer"), 42);
+  CHECK_EQ(reader.str("__warnings"),
+           "1 vertex has no incident face; its adjacency list is empty.\n"
+           "the result is still defined");
+
+  const support::Result clean = support::call("test.no_input");
+  CHECK_EQ(clean.status, 0);
+  const gsp::Reader clean_reader(clean.bytes.data(), clean.bytes.size());
+  CHECK(!clean_reader.has("__warnings"));
+
+  const support::Result max_count = support::call("test.warn_maximum");
+  CHECK_EQ(max_count.status, 0);
+  const gsp::Reader max_count_reader(max_count.bytes.data(), max_count.bytes.size());
+  const std::string maximum_warnings = max_count_reader.str("__warnings");
+  CHECK_EQ(maximum_warnings.size(), 16 * 1024 + 15);
+  CHECK_EQ(std::count(maximum_warnings.begin(), maximum_warnings.end(), '\n'), 15);
+
+  const support::Result empty = support::call("test.warn_empty");
+  CHECK_EQ(empty.status, 0);
+  if (empty.status != 0) {
+    return;
+  }
+  const gsp::Reader empty_reader(empty.bytes.data(), empty.bytes.size());
+  CHECK_EQ(empty_reader.scalar<int32_t>("answer"), 1);
+  CHECK(!empty_reader.has("__warnings"));
+
+  const support::Result controls = support::call("test.warn_nul");
+  CHECK_EQ(controls.status, 0);
+  const gsp::Reader controls_reader(controls.bytes.data(), controls.bytes.size());
+  CHECK_EQ(controls_reader.str("__warnings"), "n u l x");
+
+  const support::Result newline = support::call("test.warn_newline");
+  CHECK_EQ(newline.status, 0);
+  const gsp::Reader newline_reader(newline.bytes.data(), newline.bytes.size());
+  CHECK_EQ(newline_reader.str("__warnings"), "two lines");
+
+  const support::Result invalid_utf8 = support::call("test.warn_bad_utf8");
+  CHECK_EQ(invalid_utf8.status, 0);
+  const gsp::Reader invalid_reader(invalid_utf8.bytes.data(), invalid_utf8.bytes.size());
+  const std::string replacement = "\xEF\xBF\xBD";
+  std::string expected_invalid = "bad" + replacement + "after/";
+  for (int i = 0; i < 3; ++i) {
+    expected_invalid += replacement;
+  }
+  expected_invalid += "/";
+  for (int i = 0; i < 3; ++i) {
+    expected_invalid += replacement;
+  }
+  expected_invalid += "/";
+  for (int i = 0; i < 4; ++i) {
+    expected_invalid += replacement;
+  }
+  expected_invalid += "valid/\xC3\xA9/\xE2\x82\xAC/\xF0\x9F\x8C\x8D";
+  CHECK_EQ(invalid_reader.str("__warnings"), expected_invalid);
+
+  const support::Result truncated_utf8 = support::call("test.warn_truncated_utf8");
+  CHECK_EQ(truncated_utf8.status, 0);
+  const gsp::Reader truncated_reader(truncated_utf8.bytes.data(), truncated_utf8.bytes.size());
+  CHECK_EQ(truncated_reader.str("__warnings"), "pre\xEF\xBF\xBDx");
+
+  const support::Result long_warning = support::call("test.warn_long");
+  CHECK_EQ(long_warning.status, 0);
+  const gsp::Reader long_reader(long_warning.bytes.data(), long_warning.bytes.size());
+  const std::string long_text = long_reader.str("__warnings");
+  CHECK_EQ(long_text.size(), size_t{1024});
+  CHECK_EQ(long_text, std::string(1021, 'x') + "...");
+
+  const support::Result multi_byte_cut = support::call("test.warn_multibyte_cut");
+  CHECK_EQ(multi_byte_cut.status, 0);
+  const gsp::Reader multi_byte_reader(multi_byte_cut.bytes.data(), multi_byte_cut.bytes.size());
+  const std::string multi_byte_text = multi_byte_reader.str("__warnings");
+  CHECK_EQ(multi_byte_text, std::string(1020, 'x') + "...");
+  CHECK_EQ(multi_byte_text.size(), size_t{1023});
+
+  const support::Result expanded = support::call("test.warn_replacement_expands");
+  CHECK_EQ(expanded.status, 0);
+  const gsp::Reader expanded_reader(expanded.bytes.data(), expanded.bytes.size());
+  const std::string expanded_text = expanded_reader.str("__warnings");
+  std::string expected_expanded;
+  for (int i = 0; i < 340; ++i) {
+    expected_expanded += replacement;
+  }
+  expected_expanded += "...";
+  CHECK_EQ(expanded_text, expected_expanded);
+  CHECK_EQ(expanded_text.size(), size_t{1023});
+}
+
+TEST_CASE("dispatcher.warning_overflow_preserves_results_and_is_deterministic") {
+  const auto call_many = [](int32_t count) {
+    return support::call("test.warn_many", warning_count_input(count));
+  };
+  const auto warning_lines = [](const support::Result& result) {
+    CHECK_EQ(result.status, 0);
+    const gsp::Reader reader(result.bytes.data(), result.bytes.size());
+    CHECK_EQ(reader.scalar<int32_t>("answer"), 1);
+    CHECK(reader.has("__warnings"));
+    return split_lines(reader.str("__warnings"));
+  };
+
+  const std::vector<std::string> fifteen = warning_lines(call_many(15));
+  CHECK_EQ(fifteen.size(), size_t{15});
+  CHECK_EQ(fifteen[0], "warning 0");
+  CHECK_EQ(fifteen[14], "warning 14");
+
+  const std::vector<std::string> sixteen = warning_lines(call_many(16));
+  CHECK_EQ(sixteen.size(), size_t{16});
+  CHECK_EQ(sixteen[15], "warning 15");
+
+  const std::vector<std::string> seventeen = warning_lines(call_many(17));
+  CHECK_EQ(seventeen.size(), size_t{16});
+  CHECK_EQ(seventeen[14], "warning 14");
+  CHECK_EQ(seventeen[15], "2 more warnings are not shown.");
+
+  const support::Result many = call_many(100);
+  const std::vector<std::string> many_lines = warning_lines(many);
+  CHECK_EQ(many_lines.size(), size_t{16});
+  CHECK_EQ(many_lines[15], "85 more warnings are not shown.");
+  const support::Result repeated = call_many(100);
+  CHECK(support::same_entries(gsp::Reader(many.bytes.data(), many.bytes.size()),
+                              gsp::Reader(repeated.bytes.data(), repeated.bytes.size())));
+}
+
+TEST_CASE("dispatcher.reserved_output_remains_an_internal_error") {
+  const support::Result reserved = support::call("test.reserved_output");
+  CHECK_EQ(reserved.status, 4);
+  CHECK(reserved.text().find("reserved name") != std::string::npos);
+
+  gsp::Writer writer;
+  CHECK_THROWS(writer.add_scalar("__reserved", int32_t{1}), gsp::WriterError,
+               "reserved name");
 }
 
 TEST_CASE("dispatcher.function_error_is_status_1") {
@@ -236,6 +389,7 @@ TEST_CASE("dispatcher.gsp_list") {
       "gsp.list",
       "test.add_twice",
       "test.no_input",
+      "test.reserved_output",
       "test.scale",
       "test.throw_bad_alloc",
       "test.throw_bad_input",
@@ -243,6 +397,17 @@ TEST_CASE("dispatcher.gsp_list") {
       "test.throw_error",
       "test.throw_int",
       "test.throw_runtime_error",
+      "test.warn",
+      "test.warn_bad_utf8",
+      "test.warn_empty",
+      "test.warn_long",
+      "test.warn_many",
+      "test.warn_maximum",
+      "test.warn_multibyte_cut",
+      "test.warn_newline",
+      "test.warn_nul",
+      "test.warn_replacement_expands",
+      "test.warn_truncated_utf8",
       "test_2.with_digits_0.and_three.parts",
   };
   const std::vector<std::string> names = split_lines(reader.str("names"));
@@ -281,6 +446,14 @@ TEST_CASE("dispatcher.gsp_echo") {
   CHECK(support::call("gsp.echo").bytes == empty);
   CHECK(support::call("gsp.echo", empty).bytes == empty);
   CHECK_EQ(support::call("gsp.echo").status, 0);
+
+  // Core-only echo copying preserves reserved case and warning names.
+  for (const std::string_view name : {"__fn", "__warnings"}) {
+    const Bytes reserved = reserved_name_input(name);
+    const support::Result reserved_echo = support::call("gsp.echo", reserved);
+    CHECK_EQ(reserved_echo.status, 0);
+    CHECK(reserved_echo.bytes == reserved);
+  }
 
   // A bundle with a different layout: the data blocks are in the reverse order, and
   // 8 unused bytes follow the names. The entries are the same, so the echo has the

@@ -2,14 +2,22 @@
 // GeoSharPlus core: the changed inputs that the check BadInputDoesNotCrash sends.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using static System.FormattableString;
 
 namespace Gsp;
 
 // One changed input. Input is null for the change "no input bundle": the call sends 0 bytes.
-internal readonly record struct InputMutation(string Description, Bundle? Input) {
+internal readonly record struct InputMutation(
+    string Description, Bundle? Input, bool MustBeBadInput = false) {
   public byte[] ToBytes() => Input is null ? Array.Empty<byte>() : Input.ToBytes();
 }
+
+// One numeric range from the input part of gsp.describe.
+internal readonly record struct InputValueRange(
+    DType DType, bool Optional, bool Scalar, bool MinimumExclusive,
+    long? MinimumInteger, long? MaximumInteger,
+    double? MinimumFloat, double? MaximumFloat);
 
 internal static class InputMutations {
   public const string NoInputBundle = "no input bundle";
@@ -17,24 +25,60 @@ internal static class InputMutations {
   // Returns the changed inputs for one input bundle. The list depends only on the bundle,
   // and its order is fixed. Each change replaces one entry. The other entries stay as they
   // are, in the same order. A change never writes to an array of the input bundle.
-  public static IReadOnlyList<InputMutation> For(Bundle input) {
+  public static IReadOnlyList<InputMutation> For(
+      Bundle input, IReadOnlyDictionary<string, InputValueRange>? ranges = null) {
     ArgumentNullException.ThrowIfNull(input);
     var entries = new List<BundleEntry>(input.Entries);
     var mutations = new List<InputMutation> { new(NoInputBundle, null) };
     for (int index = 0; index < entries.Count; index++) {
-      AddEntryMutations(mutations, entries, index);
+      AddEntryMutations(mutations, entries, index, ranges);
     }
+    AddMissingOptionalScalars(mutations, input, entries, ranges);
     return mutations;
   }
 
-  private static void AddEntryMutations(List<InputMutation> mutations, List<BundleEntry> entries,
-                                        int index) {
+  private static void AddMissingOptionalScalars(
+      List<InputMutation> mutations, Bundle input, List<BundleEntry> entries,
+      IReadOnlyDictionary<string, InputValueRange>? ranges) {
+    if (ranges is null) {
+      return;
+    }
+    foreach (KeyValuePair<string, InputValueRange> item in ranges) {
+      InputValueRange range = item.Value;
+      if (input.Has(item.Key) || !range.Optional || !range.Scalar) {
+        continue;
+      }
+
+      byte[] nameBytes = BundleFormat.EncodeName(item.Key)
+          ?? throw new InvalidOperationException($"The signature name {CaseText.Quote(item.Key)} is not valid UTF-8.");
+      var entry = new BundleEntry(item.Key, nameBytes, range.DType, 1, 1,
+                                  Bundle.CreateArray(range.DType, 1));
+      void Add(string description, DType changedType, Array? data, ulong rows,
+               bool mustBeBadInput = false) {
+        var bundle = new Bundle();
+        foreach (BundleEntry existing in entries) {
+          bundle.AddEntry(existing.Name, existing.DType, existing.Data, existing.Rows, existing.Cols);
+        }
+        if (data is not null) {
+          bundle.AddEntry(item.Key, changedType, data, rows, 1);
+        }
+        mutations.Add(new InputMutation(
+            CaseText.Quote(item.Key) + ": " + description, bundle, mustBeBadInput));
+      }
+      AddRangeMutations(mutations, entry, Add, range);
+    }
+  }
+
+  private static void AddEntryMutations(
+      List<InputMutation> mutations, List<BundleEntry> entries, int index,
+      IReadOnlyDictionary<string, InputValueRange>? ranges) {
     BundleEntry entry = entries[index];
     string typeName = Bundle.DTypeName(entry.DType);
     int length = entry.Data.Length;
 
     // Adds one change. A null array removes the entry.
-    void Add(string description, DType dtype, Array? data, ulong rows) {
+    void Add(string description, DType dtype, Array? data, ulong rows,
+             bool mustBeBadInput = false) {
       var bundle = new Bundle();
       for (int i = 0; i < entries.Count; i++) {
         BundleEntry other = entries[i];
@@ -44,7 +88,8 @@ internal static class InputMutations {
           bundle.AddEntry(entry.Name, dtype, data, rows, entry.Cols);
         }
       }
-      mutations.Add(new InputMutation(CaseText.Quote(entry.Name) + ": " + description, bundle));
+      mutations.Add(new InputMutation(
+          CaseText.Quote(entry.Name) + ": " + description, bundle, mustBeBadInput));
     }
 
     // Adds one change of the values. The change gets a copy of the array.
@@ -96,5 +141,194 @@ internal static class InputMutations {
       AddValues<float>("all values are 0", v => Array.Fill(v, 0.0f));
       AddValues<float>("the first value is NaN", v => v[0] = float.NaN);
     }
+
+    if (length > 0 && ranges is not null && ranges.TryGetValue(entry.Name, out InputValueRange range) &&
+        entry.DType == range.DType) {
+      AddRangeMutations(mutations, entry, Add, range);
+    }
   }
+
+  private static void AddRangeMutations(
+      List<InputMutation> mutations, BundleEntry entry,
+      Action<string, DType, Array?, ulong, bool> add, InputValueRange range) {
+    switch (entry.DType) {
+      case DType.I32: {
+          int[] values = (int[])entry.Data;
+          if (range.MinimumInteger is long minimum && TryBelowInteger(
+                  minimum, int.MinValue, int.MaxValue, out int below)) {
+            AddFirst(values, below,
+                     $"first value is {below} below the declared minimum {minimum}");
+          }
+          if (range.MaximumInteger is long maximum && TryAboveInteger(
+                  maximum, int.MinValue, int.MaxValue, out int above)) {
+            AddFirst(values, above,
+                     $"first value is {above} above the declared maximum {maximum}");
+          }
+          break;
+
+          void AddFirst(int[] source, int value, string description) {
+            int[] changed = (int[])source.Clone();
+            changed[0] = value;
+            add(description, entry.DType, changed, entry.Rows, true);
+          }
+        }
+      case DType.I64: {
+          long[] values = (long[])entry.Data;
+          if (range.MinimumInteger is long minimum && TryBelowInteger(
+                  minimum, long.MinValue, long.MaxValue, out long below)) {
+            AddFirst(values, below,
+                     $"first value is {below} below the declared minimum {minimum}");
+          }
+          if (range.MaximumInteger is long maximum && TryAboveInteger(
+                  maximum, long.MinValue, long.MaxValue, out long above)) {
+            AddFirst(values, above,
+                     $"first value is {above} above the declared maximum {maximum}");
+          }
+          break;
+
+          void AddFirst(long[] source, long value, string description) {
+            long[] changed = (long[])source.Clone();
+            changed[0] = value;
+            add(description, entry.DType, changed, entry.Rows, true);
+          }
+        }
+      case DType.U8: {
+          byte[] values = (byte[])entry.Data;
+          if (range.MinimumInteger is long minimum && TryBelowInteger(
+                  minimum, byte.MinValue, byte.MaxValue, out byte below)) {
+            AddFirst(values, below,
+                     $"first value is {below} below the declared minimum {minimum}");
+          }
+          if (range.MaximumInteger is long maximum && TryAboveInteger(
+                  maximum, byte.MinValue, byte.MaxValue, out byte above)) {
+            AddFirst(values, above,
+                     $"first value is {above} above the declared maximum {maximum}");
+          }
+          break;
+
+          void AddFirst(byte[] source, byte value, string description) {
+            byte[] changed = (byte[])source.Clone();
+            changed[0] = value;
+            add(description, entry.DType, changed, entry.Rows, true);
+          }
+        }
+      case DType.F32: {
+          float[] values = (float[])entry.Data;
+          if (range.MinimumFloat is double minimum && TryBelowFloat(minimum,
+                                                               out float below)) {
+            AddFirst(values, below,
+                     $"first value is {Number(below)} below the declared minimum {Number(minimum)}");
+          }
+          if (range.MaximumFloat is double maximum && TryAboveFloat(maximum, out float above)) {
+            AddFirst(values, above,
+                     $"first value is {Number(above)} above the declared maximum {Number(maximum)}");
+          }
+          break;
+
+          void AddFirst(float[] source, float value, string description) {
+            float[] changed = (float[])source.Clone();
+            changed[0] = value;
+            add(description, entry.DType, changed, entry.Rows, true);
+          }
+        }
+      case DType.F64: {
+          double[] values = (double[])entry.Data;
+          if (range.MinimumFloat is double minimum && TryBelowFloat64(minimum,
+                                                                out double below)) {
+            AddFirst(values, below,
+                     $"first value is {Number(below)} below the declared minimum {Number(minimum)}");
+          }
+          if (range.MaximumFloat is double maximum && double.IsFinite(maximum)) {
+            double above = Math.BitIncrement(maximum);
+            if (double.IsFinite(above) && above > maximum) {
+              AddFirst(values, above,
+                       $"first value is {Number(above)} above the declared maximum {Number(maximum)}");
+            }
+          }
+          break;
+
+          void AddFirst(double[] source, double value, string description) {
+            double[] changed = (double[])source.Clone();
+            changed[0] = value;
+            add(description, entry.DType, changed, entry.Rows, true);
+          }
+        }
+    }
+  }
+
+  private static bool TryBelowInteger<T>(long bound, long typeMinimum, long typeMaximum,
+                                         out T result) where T : struct, IConvertible {
+    result = default;
+    if (bound <= typeMinimum) {
+      return false;
+    }
+    long candidate = bound - 1;
+    if (candidate < typeMinimum || candidate > typeMaximum) {
+      return false;
+    }
+    result = (T)Convert.ChangeType(candidate, typeof(T), CultureInfo.InvariantCulture);
+    return true;
+  }
+
+  private static bool TryAboveInteger<T>(long bound, long typeMinimum, long typeMaximum,
+                                         out T result) where T : struct, IConvertible {
+    result = default;
+    if (bound >= typeMaximum) {
+      return false;
+    }
+    long candidate = bound + 1;
+    if (candidate < typeMinimum || candidate > typeMaximum) {
+      return false;
+    }
+    result = (T)Convert.ChangeType(candidate, typeof(T), CultureInfo.InvariantCulture);
+    return true;
+  }
+
+  private static bool TryBelowFloat(double bound, out float result) {
+    result = 0;
+    if (!double.IsFinite(bound)) {
+      return false;
+    }
+    float candidate = (float)bound;
+    if ((double)candidate >= bound) {
+      candidate = MathF.BitDecrement(candidate);
+    }
+    if (!float.IsFinite(candidate) || (double)candidate >= bound) {
+      return false;
+    }
+    result = candidate;
+    return true;
+  }
+
+  private static bool TryAboveFloat(double bound, out float result) {
+    result = 0;
+    if (!double.IsFinite(bound)) {
+      return false;
+    }
+    float candidate = (float)bound;
+    if ((double)candidate <= bound) {
+      candidate = MathF.BitIncrement(candidate);
+    }
+    if (!float.IsFinite(candidate) || (double)candidate <= bound) {
+      return false;
+    }
+    result = candidate;
+    return true;
+  }
+
+  private static bool TryBelowFloat64(double bound, out double result) {
+    result = 0;
+    if (!double.IsFinite(bound)) {
+      return false;
+    }
+    double candidate = Math.BitDecrement(bound);
+    if (!double.IsFinite(candidate) || candidate >= bound) {
+      return false;
+    }
+    result = candidate;
+    return true;
+  }
+
+  private static string Number(double value) =>
+      value.ToString("R", CultureInfo.InvariantCulture);
 }

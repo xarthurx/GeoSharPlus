@@ -3,8 +3,9 @@
 Core version: 2.0.0. ABI version: 2. Bundle format version: 1.
 
 This file is the contract between the C++ side and the C# side. The two
-implementations in `core/cpp` and `core/cs` must agree with it. If you change
-this file, you must change both implementations and increase a version number.
+implementations in `core/cpp` and `core/cs` must agree with it. If the bundle
+format changes, increase its version. If an exported function changes, increase
+the ABI version.
 
 ## 1. Model
 
@@ -24,6 +25,29 @@ a result. You can call `gsp_call` from many threads at the same time.
 
 Each native function declares its inputs and its outputs (section 6). The
 dispatcher validates each call against this declaration.
+
+A function can add a warning with `out.warn(message)`. A warning does not
+change status `OK`. After it validates the function outputs, the dispatcher
+adds warnings to the output bundle as the reserved array `__warnings`
+(section 4). A function cannot write an array whose name starts with `__`.
+
+Except for allocation failure, `out.warn` does not throw. It replaces NUL,
+carriage return, and line feed with spaces. It replaces each malformed UTF-8
+subsequence with U+FFFD. It ignores a message whose normalized text is empty.
+If normalized text exceeds 1024 bytes, it keeps a character-boundary prefix
+and appends `...`. The normalized message has at most 1024 bytes.
+
+The writer replaces the longest prefix that could belong to one UTF-8
+character when it finds malformed input. It stops before a non-continuation
+byte or a second byte outside the valid range for `E0`, `ED`, `F0`, or `F4`.
+An invalid leading byte is one malformed subsequence. The writer continues
+at the first unconsumed byte.
+
+A call keeps its first 15 nonempty normalized warnings. It keeps a real
+sixteenth warning if no later warning arrives. If more warnings arrive, the
+output has the first 15 warnings and a sixteenth summary. The summary is
+`<n> more warnings are not shown.`, where `n` counts nonempty normalized
+warnings after the fifteenth.
 
 ## 2. C ABI
 
@@ -65,6 +89,8 @@ void gsp_free(uint8_t* buffer);            /* accepts NULL */
   signature of the function (section 6).
 - `INTERNAL_ERROR`: all other exceptions, a registry with a fault, and a
   function that does not agree with its own signature (section 6).
+- If a function writes an array with a reserved name, the writer raises
+  `WriterError` and the dispatcher returns `INTERNAL_ERROR`.
 
 A registry has a fault if a function name is not valid, is reserved or is
 registered two times, or if a signature has a declaration fault (section 6).
@@ -155,6 +181,14 @@ A reader must reject a bundle (`BAD_INPUT`) if one of these conditions is true:
 
 A reader does not validate UTF-8.
 
+The reserved array `__warnings` uses the entry layout above. It has dtype `u8`
+and one column. Its bytes contain UTF-8 warning messages, with one line feed
+between messages and no final line feed. The dispatcher omits this array if a
+call has no warnings. It permits at most 16 warnings. Each warning is 1 to
+1024 UTF-8 bytes. A warning has no NUL, carriage return or line feed. C# reads
+the array as warnings and removes it from the bundle returned by `Native.Call`.
+These rules use bundle format 1 without a layout change.
+
 ## 4. Conventions
 
 These conventions are not part of the binary format. Both sides use them.
@@ -169,7 +203,9 @@ These conventions are not part of the binary format. Both sides use them.
 | Quad mesh      | `V`: n x 3 `f64`. `F`: m x 4 `i32`, zero-based         |
 | List of integer lists | `<name>.values`: `i32`, all values end to end. `<name>.offsets`: `i32`, k + 1 values. List `i` is `values[offsets[i] .. offsets[i+1])`. |
 
-A name does not start with `__`. Names that start with `__` are for case files.
+A name written by a native function does not start with `__`. Names that start
+with `__` are reserved for the core and case files. The core uses `__warnings`
+for successful calls that have warnings.
 
 ## 5. Case files
 
@@ -184,6 +220,7 @@ A case file records one call. It is a bundle with the extension `.gspb`.
 | `__rtol`      | `f64` scalar, optional. Default 1e-9.                      |
 | `__atol`      | `f64` scalar, optional. Default 1e-12.                     |
 | `__loose`     | String, optional. Names of output arrays, with `\n` between the names. |
+| `__warnings`  | String, optional. The warning messages of the expected successful call, with `\n` between messages. |
 
 A replay calls the function with the `in/` entries and compares the result
 with the `out/` entries:
@@ -196,6 +233,11 @@ with the `out/` entries:
   - The two values are the same infinity.
 - A finite value is not equal to an infinity or to NaN, with each tolerance.
 - All other values must be exactly equal.
+- The expected warnings must match the warnings of the call exactly, in count,
+  order and text. A missing `__warnings` entry means that the call has no
+  warnings.
+- `ThreadsGiveTheSameOutput` compares each warning list with the reference call
+  exactly, in count, order and text.
 - For an output array whose name is in `__loose`, only the name, the dtype and
   the column count must be equal. The values and the row count can be
   different. Use `__loose` only for an output that is different on a second
@@ -229,15 +271,46 @@ A parameter can have these properties.
 |------------|------------|---------|
 | optional   | each kind  | The arrays of the parameter can be absent. If the parameter has two arrays, the two are present or the two are absent. |
 | rows       | array      | The array has exactly this row count. |
-| `rows_of`  | array      | The array has the row count of a second array. |
-| `index_of` | array with the dtype `i32` or `i64` | Each value `v` is a row index of a second array: `0 <= v < rows`. |
+| `rows_of`  | array or ragged | An array has the row count of a second array. For a ragged parameter, the number of lists equals the row count of the second array. |
+| `index_of` | `i32` or `i64` array, or ragged | Each value `v` is a row index of a second array: `0 <= v < rows`. For ragged, this rule applies to each value in `<name>.values`. |
+| `range`    | numeric array or scalar | Each value is at least `min` and at most `max`. Both bounds are inclusive. Bound types and limits depend on the array dtype, as listed below. |
+| `greater_than` | floating-point array or scalar | Each value is larger than the minimum. This is an exclusive lower bound. It can be used with an inclusive maximum. |
+| `any_value` | floating-point array or scalar, and the `V` of a mesh | NaN and infinity are permitted. If a range is also set, the range still checks each finite value. |
+| `any_value` | input scalar with dtype `i32` or `i64` | Each value of the dtype is valid. A range cannot also be set. |
 | finite     | array and scalar with the dtype `f64` or `f32`, and the `V` of a mesh | Each value is finite: it is not NaN and not an infinity. This property is on if the declaration does not remove it. |
+
+Range bounds must match the dtype of the array:
+
+| dtype | Valid bounds |
+|---|---|
+| `u8` | Integer bounds from 0 to 255. |
+| `i32` | Integer bounds from -2147483648 to 2147483647. |
+| `i64` | Integer bounds from -9223372036854775808 to 9223372036854775807. |
+| `f32` | Floating-point bounds within the finite `f32` range. |
+| `f64` | Finite floating-point bounds. |
+
+Integer arrays and scalars need integer bounds. `f32` and `f64` arrays and
+scalars need floating-point bounds. Do not convert a floating-point bound to
+an integer. The core stores and reports integer bounds exactly.
 
 The second array of `rows_of` and `index_of` is a required array of the same
 function, and it is not the array of the parameter itself. For an input, the
 name refers to an input array. For an output, the name refers to an input
 array if the function has an input array with this name. If not, it refers to
-an output array.
+an output array. For a ragged parameter, `rows_of` checks its list count and
+`index_of` checks each value in `<name>.values`.
+
+The core validates ranges before the function runs and after it returns. An
+input value outside its range gives `BAD_INPUT`. An output value outside its
+range gives `INTERNAL_ERROR`. The message names the array, the value and the
+range. A scalar is a 1 x 1 array and follows the same rule.
+
+If `any_value` and a range are both set on a floating-point parameter,
+`any_value` permits only NaN and infinity to pass those checks. Each finite
+value must still satisfy the range. Each `i32` or `i64` scalar input must have
+exactly one of a range or `any_value`.
+Use a range for a size or a count. Use `any_value` only if each value of the
+dtype is valid, for example for a seed.
 
 ### Validation of a call
 
@@ -280,6 +353,17 @@ A signature with one of these faults is a registry fault (section 2).
 - A property is on a parameter to which it does not apply.
 - A set of column counts has no value, has more than 4 values, or contains 0.
 - `rows_of` or `index_of` does not name a second array as specified above.
+- A range is on a non-numeric parameter, has a bound that its dtype cannot
+  hold, or has a minimum larger than its maximum.
+- A range bound type does not match the dtype family. Use integer bounds for
+  integer dtypes and floating-point bounds for `f32` or `f64`.
+- An integer range bound is not an integer, or it is outside the exact range
+  of the array dtype.
+- An `f32` or `f64` range bound is nonfinite. An `f32` range bound is outside
+  the representable `f32` range.
+- `greater_than` is on an integer parameter.
+- An `i32` or `i64` scalar input has neither a range nor `any_value`.
+- An `i32` or `i64` scalar input has both a range and `any_value`.
 
 ### `gsp.describe`
 
@@ -291,14 +375,30 @@ UTF-8.
   "core_version": "2.0.0",
   "functions": [
     {
-      "name": "example.vertex_normals",
+      "name": "example.sample_points",
       "inputs": [
         {"name": "", "kind": "mesh", "dtype": null, "cols": [3], "rows": null,
-         "rows_of": null, "index_of": null, "optional": false, "finite": true}
+         "rows_of": null, "index_of": null, "optional": false, "finite": true,
+         "any_value": false,
+         "range": null},
+        {"name": "count", "kind": "scalar", "dtype": "i32", "cols": [1], "rows": 1,
+         "rows_of": null, "index_of": null, "optional": false, "finite": false,
+         "any_value": false,
+         "range": {"min": 0, "max": 1000000, "min_exclusive": false}},
+        {"name": "seed", "kind": "scalar", "dtype": "i64", "cols": [1], "rows": 1,
+         "rows_of": null, "index_of": null, "optional": false, "finite": false,
+         "any_value": true,
+         "range": null}
       ],
       "outputs": [
-        {"name": "N", "kind": "array", "dtype": "f64", "cols": [3], "rows": null,
-         "rows_of": "V", "index_of": null, "optional": false, "finite": true}
+        {"name": "P", "kind": "array", "dtype": "f64", "cols": [3], "rows": null,
+         "rows_of": null, "index_of": null, "optional": false, "finite": true,
+         "any_value": false,
+         "range": null},
+        {"name": "face", "kind": "array", "dtype": "i32", "cols": [1], "rows": null,
+         "rows_of": "P", "index_of": "F", "optional": false, "finite": false,
+         "any_value": false,
+         "range": null}
       ]
     }
   ]
@@ -307,7 +407,7 @@ UTF-8.
 
 - `functions` has each function that is not built in, sorted by name.
 - `inputs` and `outputs` have the parameters in declaration order.
-- Each parameter has the nine members of the example, in this sequence.
+- Each parameter has the eleven members of the example, in this sequence.
 
 | Member     | Value |
 |------------|-------|
@@ -320,3 +420,5 @@ UTF-8.
 | `index_of` | String or `null`. |
 | `optional` | Boolean. |
 | `finite`   | Boolean. `false` if the property does not apply. |
+| `any_value` | Boolean. `true` if the declaration has `.any_value()`. |
+| `range`    | Object or `null`. The object has `min` and `max` fields, or `null` if that bound has no limit. Integer bounds are exact JSON integers. `min_exclusive` is true for an exclusive lower bound. `.greater_than(0.0)` gives `{"min":0,"max":null,"min_exclusive":true}`. |

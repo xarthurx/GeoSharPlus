@@ -1,8 +1,10 @@
 #include "signature_internal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <sstream>
 
 #ifndef GSP_CORE_VERSION
@@ -169,6 +171,154 @@ std::vector<size_t> effective_columns(const Param& param) {
   return {1};
 }
 
+std::string number_json(double value) {
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
+  return text.str();
+}
+
+std::string range_bound_json(const RangeBound& bound) {
+  return std::visit([](auto value) {
+    using T = decltype(value);
+    if constexpr (std::is_same_v<T, double>) {
+      return number_json(value);
+    } else {
+      return std::to_string(value);
+    }
+  }, bound);
+}
+
+int compare_signed_unsigned(int64_t signed_value, uint64_t unsigned_value) {
+  if (signed_value < 0) {
+    return -1;
+  }
+  const uint64_t converted = static_cast<uint64_t>(signed_value);
+  return converted < unsigned_value ? -1 : converted > unsigned_value ? 1 : 0;
+}
+
+int compare_signed_double(int64_t integer, double floating) {
+  const double limit = std::ldexp(1.0, 63);
+  if (floating >= limit) {
+    return -1;
+  }
+  if (floating < -limit) {
+    return 1;
+  }
+  double whole = 0.0;
+  const double fraction = std::modf(floating, &whole);
+  const int64_t whole_integer = static_cast<int64_t>(whole);
+  if (integer < whole_integer) {
+    return -1;
+  }
+  if (integer > whole_integer) {
+    return 1;
+  }
+  return fraction > 0.0 ? -1 : fraction < 0.0 ? 1 : 0;
+}
+
+int compare_unsigned_double(uint64_t integer, double floating) {
+  if (floating < 0.0) {
+    return 1;
+  }
+  if (floating >= std::ldexp(1.0, 64)) {
+    return -1;
+  }
+  double whole = 0.0;
+  const double fraction = std::modf(floating, &whole);
+  const uint64_t whole_integer = static_cast<uint64_t>(whole);
+  if (integer < whole_integer) {
+    return -1;
+  }
+  if (integer > whole_integer) {
+    return 1;
+  }
+  return fraction > 0.0 ? -1 : fraction < 0.0 ? 1 : 0;
+}
+
+int compare_values(int64_t left, int64_t right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+int compare_values(uint64_t left, uint64_t right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+int compare_values(double left, double right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+int compare_values(int64_t left, uint64_t right) {
+  return compare_signed_unsigned(left, right);
+}
+
+int compare_values(uint64_t left, int64_t right) {
+  return -compare_signed_unsigned(right, left);
+}
+
+int compare_values(int64_t left, double right) {
+  return compare_signed_double(left, right);
+}
+
+int compare_values(double left, int64_t right) {
+  return -compare_signed_double(right, left);
+}
+
+int compare_values(uint64_t left, double right) {
+  return compare_unsigned_double(left, right);
+}
+
+int compare_values(double left, uint64_t right) {
+  return -compare_unsigned_double(right, left);
+}
+
+int compare_bounds(const RangeBound& left, const RangeBound& right) {
+  return std::visit([](auto a, auto b) { return compare_values(a, b); }, left, right);
+}
+
+bool is_finite_bound(const RangeBound& bound) {
+  return std::visit([](auto value) {
+    using T = decltype(value);
+    if constexpr (std::is_same_v<T, double>) {
+      return std::isfinite(value);
+    } else {
+      // An else branch: MSVC warns about unreachable code (C4702) after a return.
+      return true;
+    }
+  }, bound);
+}
+
+bool integer_bound_fits_dtype(const RangeBound& bound, DType dtype) {
+  if (std::holds_alternative<double>(bound)) {
+    return false;
+  }
+  RangeBound minimum;
+  RangeBound maximum;
+  switch (dtype) {
+    case DType::I32:
+      minimum = static_cast<int64_t>(std::numeric_limits<int32_t>::min());
+      maximum = static_cast<int64_t>(std::numeric_limits<int32_t>::max());
+      break;
+    case DType::I64:
+      minimum = static_cast<int64_t>(std::numeric_limits<int64_t>::min());
+      maximum = static_cast<int64_t>(std::numeric_limits<int64_t>::max());
+      break;
+    case DType::U8:
+      minimum = uint64_t{0};
+      maximum = uint64_t{255};
+      break;
+    default:
+      return true;
+  }
+  return compare_bounds(bound, minimum) >= 0 && compare_bounds(bound, maximum) <= 0;
+}
+
+bool f32_bound_fits_dtype(const RangeBound& bound) {
+  const RangeBound minimum{static_cast<double>(std::numeric_limits<float>::lowest())};
+  const RangeBound maximum{static_cast<double>(std::numeric_limits<float>::max())};
+  return compare_bounds(bound, minimum) >= 0 && compare_bounds(bound, maximum) <= 0;
+}
+
 std::string declaration_fault(std::string_view function, std::string_view fault) {
   return "function " + json_string(function) + " has a declaration fault: " +
          std::string(fault);
@@ -255,7 +405,9 @@ void resolve_references(detail::Signature& signature,
       }
       continue;
     }
-    if (param.kind != ParamKind::Array) {
+    const bool array = param.kind == ParamKind::Array;
+    const bool ragged = param.kind == ParamKind::Ragged;
+    if (!array && !ragged) {
       continue;
     }
     const auto resolve = [&](const char* ref, bool requested, bool row_relation) {
@@ -301,8 +453,12 @@ void resolve_references(detail::Signature& signature,
       }
       return std::optional<detail::ArrayTarget>{detail::ArrayTarget{target_input, target_index}};
     };
-    slot.rows_target = resolve(param.rows_reference, param.rows_reference_requested, true);
-    slot.index_target = resolve(param.index_reference, param.index_reference_requested, false);
+    if (array || slot.role == detail::ArrayRole::RaggedOffsets) {
+      slot.rows_target = resolve(param.rows_reference, param.rows_reference_requested, true);
+    }
+    if (array || slot.role == detail::ArrayRole::RaggedValues) {
+      slot.index_target = resolve(param.index_reference, param.index_reference_requested, false);
+    }
   }
 }
 
@@ -345,12 +501,22 @@ std::string param_json(const Param& param) {
   if (param.kind == ParamKind::String || param.kind == ParamKind::Ragged) {
     finite = false;
   }
+  std::string range = "null";
+  if (param.range_requested) {
+    range = "{\"min\":" +
+            (param.range_min ? range_bound_json(*param.range_min) : "null") +
+            ",\"max\":" +
+            (param.range_max ? range_bound_json(*param.range_max) : "null") +
+            ",\"min_exclusive\":" + (param.minimum_exclusive ? "true" : "false") + "}";
+  }
   return "{\"name\":" + json_string(view_of(param.name)) + ",\"kind\":" +
          json_string(kind_name(param.kind)) + ",\"dtype\":" + dtype +
          ",\"cols\":" + columns_json(param) + ",\"rows\":" + rows +
          ",\"rows_of\":" + rows_of + ",\"index_of\":" + index_of +
          ",\"optional\":" + (param.is_optional ? "true" : "false") +
-         ",\"finite\":" + (finite ? "true" : "false") + "}";
+         ",\"finite\":" + (finite ? "true" : "false") +
+         ",\"any_value\":" + (param.finite_modifier_requested ? "true" : "false") +
+         ",\"range\":" + range + "}";
 }
 
 std::string params_json(const std::vector<Param>& params) {
@@ -401,6 +567,27 @@ Param Param::rows(uint64_t count) const {
 
 Param Param::shape(uint64_t row_count_value, uint32_t column_count) const {
   return rows(row_count_value).cols(column_count);
+}
+
+Param Param::range(double minimum, double maximum) const {
+  return range_bounds(RangeBound{minimum}, RangeBound{maximum});
+}
+
+Param Param::range_bounds(RangeBound minimum, RangeBound maximum) const {
+  Param result = *this;
+  result.range_min = std::move(minimum);
+  result.range_max = std::move(maximum);
+  result.range_requested = true;
+  result.minimum_exclusive = false;
+  return result;
+}
+
+Param Param::greater_than(double minimum) const {
+  Param result = *this;
+  result.range_min = RangeBound{minimum};
+  result.range_requested = true;
+  result.minimum_exclusive = true;
+  return result;
 }
 
 Param Param::rows_of(const char* array_name) const {
@@ -517,19 +704,83 @@ std::vector<std::string> compile_signature(std::string_view function,
       const bool mesh = param.kind == ParamKind::Mesh;
       const bool finite_kind = (param.kind == ParamKind::Array || param.kind == ParamKind::Scalar) &&
                                (param.dtype == DType::F64 || param.dtype == DType::F32);
+      const bool integer_scalar_input =
+          param.direction == ParamDirection::Input && param.kind == ParamKind::Scalar &&
+          (param.dtype == DType::I32 || param.dtype == DType::I64);
       if (param.columns_requested && !array) {
         faults.push_back(declaration_fault(function, "cols property does not apply to " + std::string(kind)));
       }
       if (param.rows_requested && !array) {
         faults.push_back(declaration_fault(function, "rows property does not apply to " + std::string(kind)));
       }
-      if ((param.rows_reference_requested || param.index_reference_requested) && !array) {
+      const bool row_relation_kind = array || param.kind == ParamKind::Ragged;
+      if ((param.rows_reference_requested || param.index_reference_requested) &&
+          !row_relation_kind) {
         faults.push_back(declaration_fault(function, "rows_of or index_of property does not apply to " +
                                                              std::string(kind)));
       }
-      if (param.finite_modifier_requested && !finite_kind && !mesh) {
+      if (param.range_requested && param.kind != ParamKind::Array &&
+          param.kind != ParamKind::Scalar) {
+        faults.push_back(declaration_fault(function, "range property does not apply to " +
+                                                             std::string(kind)));
+      }
+      if (param.range_requested &&
+          ((!param.range_min && !param.range_max) ||
+           (param.range_min && !is_finite_bound(*param.range_min)) ||
+           (param.range_max && !is_finite_bound(*param.range_max)) ||
+           (param.range_min && param.range_max &&
+            (compare_bounds(*param.range_min, *param.range_max) > 0 ||
+             (param.minimum_exclusive &&
+              compare_bounds(*param.range_min, *param.range_max) == 0))))) {
+        faults.push_back(declaration_fault(function, "range has invalid bounds"));
+      }
+      if (param.minimum_exclusive && !param.range_min) {
+        faults.push_back(declaration_fault(function, "greater_than has no minimum"));
+      }
+      if (param.minimum_exclusive &&
+          (!(param.kind == ParamKind::Array || param.kind == ParamKind::Scalar) ||
+           !(param.dtype == DType::F64 || param.dtype == DType::F32))) {
+        faults.push_back(declaration_fault(function,
+                                            "greater_than requires a floating-point array or scalar"));
+      }
+      const bool integer_value_kind = param.kind == ParamKind::Array ||
+                                      param.kind == ParamKind::Scalar;
+      if (param.range_requested && integer_value_kind &&
+          (param.dtype == DType::I32 || param.dtype == DType::I64 || param.dtype == DType::U8) &&
+          ((param.range_min && !integer_bound_fits_dtype(*param.range_min, param.dtype)) ||
+           (param.range_max && !integer_bound_fits_dtype(*param.range_max, param.dtype)))) {
+        faults.push_back(declaration_fault(function,
+                                            "integer range bounds must use integer values within the dtype range"));
+      }
+      const bool floating_value_dtype = param.dtype == DType::F32 || param.dtype == DType::F64;
+      const bool has_non_floating_range_bound =
+          (param.range_min && !std::holds_alternative<double>(*param.range_min)) ||
+          (param.range_max && !std::holds_alternative<double>(*param.range_max));
+      if (param.range_requested && integer_value_kind && floating_value_dtype &&
+          has_non_floating_range_bound) {
+        faults.push_back(declaration_fault(function,
+                                            "floating-point range bounds must use floating-point values"));
+      } else if (param.range_requested && integer_value_kind && param.dtype == DType::F32 &&
+                 ((param.range_min && !f32_bound_fits_dtype(*param.range_min)) ||
+                  (param.range_max && !f32_bound_fits_dtype(*param.range_max)))) {
+        faults.push_back(declaration_fault(function,
+                                            "range bounds must be within the f32 dtype range"));
+      }
+      if (param.finite_modifier_requested && !finite_kind && !mesh &&
+          !integer_scalar_input) {
         faults.push_back(declaration_fault(function, "any_value property does not apply to " +
                                                              std::string(kind) + " with this dtype"));
+      }
+      if (integer_scalar_input && param.range_requested && param.finite_modifier_requested) {
+        faults.push_back(declaration_fault(
+            function, "integer scalar input " + json_string(view_of(param.name)) +
+                          " cannot use both .range() and .any_value()"));
+      } else if (integer_scalar_input && !param.range_requested &&
+                 !param.finite_modifier_requested) {
+        faults.push_back(declaration_fault(
+            function, "integer scalar input " + json_string(view_of(param.name)) +
+                          " needs a declaration: add .range(min, max) for a size or a count, or "
+                          ".any_value() if each value of the dtype is valid, for example a seed"));
       }
       if (param.triangles_modifier_requested && !mesh) {
         faults.push_back(declaration_fault(function, "triangles property does not apply to " +
@@ -537,6 +788,10 @@ std::vector<std::string> compile_signature(std::string_view function,
       }
       if (param.index_reference_requested && array && !is_index_dtype(param.dtype)) {
         faults.push_back(declaration_fault(function, "index_of requires an i32 or i64 array"));
+      }
+      if (param.index_reference_requested && param.kind == ParamKind::Ragged &&
+          param.dtype != DType::I32) {
+        faults.push_back(declaration_fault(function, "index_of requires integer lists"));
       }
       if (array && param.columns_requested) {
         if (param.column_counts.empty()) {

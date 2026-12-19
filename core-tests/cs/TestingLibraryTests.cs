@@ -54,6 +54,19 @@ public class TestingLibraryTests {
   }
 
   [Fact]
+  public void BundleComparerRequiresTheSameWarningsInTheSameOrder() {
+    Bundle expected = Bundle.Parse(new Bundle().Add("__warnings", "first\nsecond").ToBytes());
+    Bundle same = Bundle.Parse(new Bundle().Add("__warnings", "first\nsecond").ToBytes());
+    Bundle changed = Bundle.Parse(new Bundle().Add("__warnings", "second\nfirst").ToBytes());
+
+    Assert.Empty(BundleComparer.Compare(expected, same, 0, 0));
+    IReadOnlyList<string> differences = BundleComparer.Compare(expected, changed, 0, 0);
+    Assert.Equal(2, differences.Count);
+    Assert.Contains(differences, line => line.Contains("warning 1 differs", StringComparison.Ordinal));
+    Assert.Contains(differences, line => line.Contains("warning 2 differs", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public void CaseFileRoundTripsSuccessAndErrorCases() {
     Bundle input = new Bundle().Add("label", "雪").Add("ids", new[] { 2, 7 });
     Bundle output = new Bundle().Add("result", new double[] { 1, 2 }, 1, 2);
@@ -79,6 +92,20 @@ public class TestingLibraryTests {
     success.Write(path);
     CaseFile read = CaseFile.Read(path);
     Assert.Equal(success.ToBytes(), read.ToBytes());
+  }
+
+  [Fact]
+  public void CaseFileRecordsWarningsAsOutputMetadata() {
+    Bundle input = new Bundle().Add("x", 1);
+    Bundle output = Bundle.Parse(
+        new Bundle().Add("answer", 42).Add("__warnings", "isolated vertex").ToBytes());
+
+    CaseFile recorded = CaseFile.ForSuccess("example.test", input, output);
+    CaseFile loaded = CaseFile.FromBundle(Bundle.Parse(recorded.ToBytes()));
+
+    Assert.Equal(new[] { "isolated vertex" }, loaded.Output!.Warnings);
+    Assert.DoesNotContain("__warnings", loaded.Output.Names);
+    Assert.Equal(recorded.ToBytes(), loaded.ToBytes());
   }
 
   [Fact]
@@ -182,6 +209,40 @@ public class TestingLibraryTests {
     Assert.Contains("\"weights\": all values are +Infinity", descriptions);
     Assert.Contains("\"weights\": all values are 0", descriptions);
     Assert.Contains("\"weights\": the first value is NaN", descriptions);
+  }
+
+  [Fact]
+  public void InputMutationsProbeBelowAnExclusiveFloatingMinimum() {
+    Bundle input = new Bundle().Add("positive", 1.0);
+    var ranges = new Dictionary<string, InputValueRange>(StringComparer.Ordinal) {
+      ["positive"] = new InputValueRange(
+          DType.F64, false, true, true, null, null, 0.0, null)
+    };
+
+    InputMutation mutation = Assert.Single(
+        InputMutations.For(input, ranges), static item => item.MustBeBadInput);
+    double value = Bundle.Parse(mutation.ToBytes()).GetDouble("positive");
+
+    Assert.True(value < 0.0);
+  }
+
+  [Fact]
+  public void InputMutationsSkipRangeProbesWithoutFiniteF32OrF64Neighbors() {
+    Bundle input = new Bundle()
+        .Add("wide", new[] { -double.MaxValue, double.MaxValue })
+        .Add("narrow", new[] { -float.MaxValue, float.MaxValue });
+    var ranges = new Dictionary<string, InputValueRange>(StringComparer.Ordinal) {
+      ["wide"] = new InputValueRange(
+          DType.F64, false, false, false, null, null,
+          -double.MaxValue, double.MaxValue),
+      ["narrow"] = new InputValueRange(
+          DType.F32, false, false, false, null, null,
+          -(double)float.MaxValue, (double)float.MaxValue)
+    };
+
+    IReadOnlyList<InputMutation> mutations = InputMutations.For(input, ranges);
+
+    Assert.DoesNotContain(mutations, static item => item.MustBeBadInput);
   }
 
   private static void AssertMalformed(Bundle bundle, string problem) {

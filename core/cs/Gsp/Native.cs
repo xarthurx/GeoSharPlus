@@ -16,7 +16,9 @@ internal static class Native {
   // bundle. Throws GspException if the status is not 0 or if the library does not load.
   // It is safe to call from many threads.
   public static Bundle Call(string function, Bundle? input = null) {
-    return Loader.Call(function, input);
+    Bundle output = Loader.Call(function, input);
+    CallWarningContext.Report(output.Warnings);
+    return output;
   }
 
   // Calls a native function with raw bytes and returns the native status. `output` gets a

@@ -27,6 +27,23 @@ GSP_FUNCTION("test.sig_rows_of", in, out,
 GSP_FUNCTION("test.sig_index", in, out,
              gsp::input_points("V"),
              gsp::input("I", gsp::i64).cols(1).index_of("V")) {}
+GSP_FUNCTION("test.sig_range_count", in, out,
+             gsp::input_scalar("count", gsp::i32).range(0, 10)) {}
+GSP_FUNCTION("test.sig_any_value_i32", in, out,
+             gsp::input_scalar("value", gsp::i32).any_value().optional()) {}
+GSP_FUNCTION("test.sig_any_value_i64", in, out,
+             gsp::input_scalar("value", gsp::i64).any_value()) {}
+GSP_FUNCTION("test.sig_range_positive", in, out,
+             gsp::input_scalar("radius", gsp::f64).greater_than(0.0)) {}
+GSP_FUNCTION("test.sig_range_any_value", in, out,
+             gsp::input_scalar("value", gsp::f64).any_value().greater_than(0.0)) {}
+GSP_FUNCTION("test.sig_range_i64", in, out,
+             gsp::input_scalar("wide", gsp::i64).range(
+                 std::numeric_limits<int64_t>::max() - 1,
+                 std::numeric_limits<int64_t>::max())) {}
+GSP_FUNCTION("test.sig_ragged_relations", in, out,
+             gsp::input_points("V"),
+             gsp::input_ragged("groups").rows_of("V").index_of("V")) {}
 GSP_FUNCTION("test.sig_finite", in, out, gsp::input_points("V")) {}
 GSP_FUNCTION("test.sig_ragged", in, out, gsp::input_ragged("groups")) {}
 GSP_FUNCTION("test.sig_mesh", in, out, gsp::input_mesh()) {}
@@ -102,6 +119,30 @@ GSP_FUNCTION("test.out_index", in, out,
              gsp::output("I", gsp::i32).cols(1).index_of("V")) {
   const int32_t values[2] = {0, 99};
   out.add_i32("I", values, 2, 1);
+}
+GSP_FUNCTION("test.out_range", in, out,
+             gsp::output_scalar("answer", gsp::i32).range(0, 10)) {
+  out.add_scalar("answer", int32_t{11});
+}
+GSP_FUNCTION("test.out_range_any_value", in, out,
+             gsp::output_scalar("value", gsp::f64).any_value().greater_than(0.0)) {
+  out.add_scalar("value", std::numeric_limits<double>::quiet_NaN());
+}
+GSP_FUNCTION("test.out_ragged_rows", in, out,
+             gsp::input_points("V"),
+             gsp::output_ragged("groups").rows_of("V")) {
+  const int32_t values[2] = {0, 1};
+  const int32_t offsets[3] = {0, 1, 2};
+  out.add_i32("groups.values", values, 2, 1);
+  out.add_i32("groups.offsets", offsets, 3, 1);
+}
+GSP_FUNCTION("test.out_ragged_indices", in, out,
+             gsp::input_points("V"),
+             gsp::output_ragged("groups").index_of("V")) {
+  const int32_t values[3] = {0, 1, 3};
+  const int32_t offsets[4] = {0, 1, 2, 3};
+  out.add_i32("groups.values", values, 3, 1);
+  out.add_i32("groups.offsets", offsets, 4, 1);
 }
 GSP_FUNCTION("test.out_finite", in, out, gsp::output_points("P")) {
   const double values[3] = {1, std::numeric_limits<double>::infinity(), 3};
@@ -266,6 +307,133 @@ TEST_CASE("signature.rows_of_index_and_finite_checks") {
   check_result(support::call("test.sig_finite", non_finite.to_bytes()), 3,
                "test.sig_finite: input \"V\" has the value nan at row 3, column 0, "
                "but the function accepts only finite values");
+}
+
+TEST_CASE("signature.ranges_validate_inputs_and_outputs") {
+  gsp::Writer below;
+  below.add_scalar("count", int32_t{-1});
+  const support::Result below_result = support::call("test.sig_range_count", below.to_bytes());
+  CHECK_EQ(below_result.status, 3);
+  CHECK(below_result.text().find("has the value -1") != std::string::npos);
+  CHECK(below_result.text().find("count must be from 0 to 10") != std::string::npos);
+
+  gsp::Writer above;
+  above.add_scalar("count", int32_t{11});
+  const support::Result above_result = support::call("test.sig_range_count", above.to_bytes());
+  CHECK_EQ(above_result.status, 3);
+  CHECK(above_result.text().find("has the value 11") != std::string::npos);
+  CHECK(above_result.text().find("count must be from 0 to 10") != std::string::npos);
+
+  gsp::Writer exclusive_minimum;
+  exclusive_minimum.add_scalar("radius", 0.0);
+  const support::Result positive_result =
+      support::call("test.sig_range_positive", exclusive_minimum.to_bytes());
+  CHECK_EQ(positive_result.status, 3);
+  CHECK(positive_result.text().find("has the value 0") != std::string::npos);
+  CHECK(positive_result.text().find("radius must be greater than 0") != std::string::npos);
+
+  gsp::Writer non_finite_range;
+  non_finite_range.add_scalar("radius", std::numeric_limits<double>::quiet_NaN());
+  const support::Result non_finite_result =
+      support::call("test.sig_range_positive", non_finite_range.to_bytes());
+  CHECK_EQ(non_finite_result.status, 3);
+  CHECK(non_finite_result.text().find("has the value nan") != std::string::npos);
+  CHECK(non_finite_result.text().find("radius must be greater than 0") != std::string::npos);
+
+  gsp::Writer any_nan;
+  any_nan.add_scalar("value", std::numeric_limits<double>::quiet_NaN());
+  CHECK_EQ(support::call("test.sig_range_any_value", any_nan.to_bytes()).status, 0);
+  gsp::Writer any_infinity;
+  any_infinity.add_scalar("value", std::numeric_limits<double>::infinity());
+  CHECK_EQ(support::call("test.sig_range_any_value", any_infinity.to_bytes()).status, 0);
+  gsp::Writer any_finite_below;
+  any_finite_below.add_scalar("value", -1.0);
+  CHECK_EQ(support::call("test.sig_range_any_value", any_finite_below.to_bytes()).status, 3);
+  CHECK_EQ(support::call("test.out_range_any_value").status, 0);
+
+  gsp::Writer valid;
+  valid.add_scalar("count", int32_t{10});
+  CHECK_EQ(support::call("test.sig_range_count", valid.to_bytes()).status, 0);
+
+  const support::Result output = support::call("test.out_range");
+  CHECK_EQ(output.status, 4);
+  CHECK(output.text().find("has the value 11") != std::string::npos);
+  CHECK(output.text().find("answer must be from 0 to 10") != std::string::npos);
+
+  gsp::Writer i64_maximum;
+  i64_maximum.add_scalar("wide", std::numeric_limits<int64_t>::max());
+  CHECK_EQ(support::call("test.sig_range_i64", i64_maximum.to_bytes()).status, 0);
+  gsp::Writer i64_below;
+  i64_below.add_scalar("wide", std::numeric_limits<int64_t>::max() - 2);
+  const support::Result i64_below_result =
+      support::call("test.sig_range_i64", i64_below.to_bytes());
+  CHECK_EQ(i64_below_result.status, 3);
+  CHECK(i64_below_result.text().find("must be from 9223372036854775806 to "
+                                     "9223372036854775807") != std::string::npos);
+}
+
+TEST_CASE("signature.integer_scalar_any_value_accepts_dtype_extremes") {
+  CHECK_EQ(support::call("test.sig_any_value_i32").status, 0);
+
+  gsp::Writer i32_minimum;
+  i32_minimum.add_scalar("value", std::numeric_limits<int32_t>::min());
+  CHECK_EQ(support::call("test.sig_any_value_i32", i32_minimum.to_bytes()).status, 0);
+
+  gsp::Writer i32_maximum;
+  i32_maximum.add_scalar("value", std::numeric_limits<int32_t>::max());
+  CHECK_EQ(support::call("test.sig_any_value_i32", i32_maximum.to_bytes()).status, 0);
+
+  gsp::Writer i64_minimum;
+  i64_minimum.add_scalar("value", std::numeric_limits<int64_t>::min());
+  CHECK_EQ(support::call("test.sig_any_value_i64", i64_minimum.to_bytes()).status, 0);
+
+  gsp::Writer i64_maximum;
+  i64_maximum.add_scalar("value", std::numeric_limits<int64_t>::max());
+  CHECK_EQ(support::call("test.sig_any_value_i64", i64_maximum.to_bytes()).status, 0);
+}
+
+TEST_CASE("signature.ragged_rows_of_and_index_of_validate_lists") {
+  const double vertices[9] = {};
+  const int32_t good_values[3] = {0, 1, 2};
+  const int32_t good_offsets[4] = {0, 1, 2, 3};
+  gsp::Writer valid;
+  valid.add_f64("V", vertices, 3, 3);
+  valid.add_i32("groups.values", good_values, 3, 1);
+  valid.add_i32("groups.offsets", good_offsets, 4, 1);
+  CHECK_EQ(support::call("test.sig_ragged_relations", valid.to_bytes()).status, 0);
+
+  const int32_t two_offsets[3] = {0, 1, 3};
+  gsp::Writer wrong_rows;
+  wrong_rows.add_f64("V", vertices, 3, 3);
+  wrong_rows.add_i32("groups.values", good_values, 3, 1);
+  wrong_rows.add_i32("groups.offsets", two_offsets, 3, 1);
+  const support::Result rows_result =
+      support::call("test.sig_ragged_relations", wrong_rows.to_bytes());
+  CHECK_EQ(rows_result.status, 3);
+  CHECK(rows_result.text().find("must have one list for each row of \"V\"") !=
+        std::string::npos);
+
+  const int32_t bad_values[3] = {0, 1, 3};
+  gsp::Writer wrong_index;
+  wrong_index.add_f64("V", vertices, 3, 3);
+  wrong_index.add_i32("groups.values", bad_values, 3, 1);
+  wrong_index.add_i32("groups.offsets", good_offsets, 4, 1);
+  const support::Result index_result =
+      support::call("test.sig_ragged_relations", wrong_index.to_bytes());
+  CHECK_EQ(index_result.status, 3);
+  CHECK(index_result.text().find("has the index 3") != std::string::npos);
+
+  gsp::Writer output_vertices;
+  output_vertices.add_f64("V", vertices, 3, 3);
+  const support::Result output_rows =
+      support::call("test.out_ragged_rows", output_vertices.to_bytes());
+  CHECK_EQ(output_rows.status, 4);
+  CHECK(output_rows.text().find("must have one list for each row of \"V\"") !=
+        std::string::npos);
+  const support::Result output_indices =
+      support::call("test.out_ragged_indices", output_vertices.to_bytes());
+  CHECK_EQ(output_indices.status, 4);
+  CHECK(output_indices.text().find("has the index 3") != std::string::npos);
 }
 
 TEST_CASE("signature.ragged_pair_is_present_together") {

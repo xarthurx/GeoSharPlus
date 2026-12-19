@@ -25,6 +25,17 @@ internal static class BundleComparer {
     }
 
     var lines = new List<string>();
+    int commonWarnings = Math.Min(expected.Warnings.Count, actual.Warnings.Count);
+    for (int i = 0; i < commonWarnings; i++) {
+      if (!string.Equals(expected.Warnings[i], actual.Warnings[i], StringComparison.Ordinal)) {
+        lines.Add($"warning {i + 1} differs: expected {CaseText.Quote(expected.Warnings[i])}, " +
+                  $"actual {CaseText.Quote(actual.Warnings[i])}");
+      }
+    }
+    if (expected.Warnings.Count != actual.Warnings.Count) {
+      lines.Add($"warning count differs: expected {expected.Warnings.Count}, " +
+                $"actual {actual.Warnings.Count}");
+    }
     var expectedNames = new HashSet<string>(StringComparer.Ordinal);
     foreach (BundleEntry e in expected.Entries) {
       expectedNames.Add(e.Name);

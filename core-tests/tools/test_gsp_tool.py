@@ -338,6 +338,16 @@ class UpdateTests(TempDirTest):
         self.assertEqual(lock["core_version"], "2.2.0")
         self.assertEqual(lock["files"]["SPEC.md"], sha256(b"# Spec\n\nNew text.\n"))
 
+    def test_first_install_prints_the_current_upgrade_procedure(self) -> None:
+        shutil.rmtree(self.plugin / "core")
+        (self.plugin / "gsp.lock").unlink()
+
+        out = self.update()
+
+        self.assertIn("core (none) -> 2.2.0", out)
+        self.assertIn("## 2.0.0", out)
+        self.assertIn("First release of v2.", out)
+
     def test_update_does_not_copy_skipped_names(self) -> None:
         self.update()
         core = self.plugin / "core"
@@ -455,7 +465,8 @@ class UpdateTests(TempDirTest):
         out = self.update()
         self.assertIn("core (none) -> 2.2.0", out)
         self.assertIn("0 files changed, 6 added, 0 removed", out)
-        self.assertNotIn("## 2.1.0", out)
+        self.assertIn("## 2.0.0", out)
+        self.assertIn("## 2.1.0", out)
         self.assert_verified("2.2.0")
         self.assertEqual(sorted(os.listdir(self.plugin)), ["core", "gsp.lock", "src"])
 

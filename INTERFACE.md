@@ -6,7 +6,7 @@
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 or 4 | finite |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
 | output | centroid | array | f64 | 1 × 3 | rows=1, finite |
 | output | area | scalar | f64 | 1 × 1 | finite |
 
@@ -14,48 +14,48 @@
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 or 4 | finite |
-| input | label | string | u8 | n × 1 | optional |
-| output | summary | string | u8 | n × 1 | none |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
+| input | label | string | u8 | any × 1 | optional |
+| output | summary | string | u8 | any × 1 | none |
 | output | is_closed | scalar | u8 | 1 × 1 | none |
 
 ## example.sample_points
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 | finite |
-| input | count | scalar | i32 | 1 × 1 | none |
-| input | seed | scalar | i64 | 1 × 1 | none |
-| output | P | array | f64 | n × 3 | finite |
-| output | face | array | i32 | n × 1 | rows_of=P, index_of=F |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 | finite |
+| input | count | scalar | i32 | 1 × 1 | range=[0, 1000000] |
+| input | seed | scalar | i64 | 1 × 1 | any value |
+| output | P | array | f64 | any × 3 | finite |
+| output | face | array | i32 | rows of P × 1 | rows_of=P, index_of=F |
 
 ## example.smooth_scalar
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 or 4 | finite |
-| input | S | array | f64 | n × 1 | rows_of=V, finite |
-| input | iterations | scalar | i32 | 1 × 1 | optional |
-| output | S | array | f64 | n × 1 | rows_of=V, finite |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
+| input | S | array | f64 | rows of V × 1 | rows_of=V, finite |
+| input | iterations | scalar | i32 | 1 × 1 | optional, range=[0, 1000] |
+| output | S | array | f64 | rows of V × 1 | rows_of=V, finite |
 
 ## example.transform_points
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | P | array | f64 | n × 3 | finite |
+| input | P | array | f64 | any × 3 | finite |
 | input | M | array | f64 | 4 × 4 | rows=4, finite |
-| output | P | array | f64 | n × 3 | rows_of=P, finite |
+| output | P | array | f64 | rows of P × 3 | rows_of=P, finite |
 
 ## example.vertex_adjacency
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 or 4 | finite |
-| output | adjacency.values, adjacency.offsets | ragged | i32 | values: n × 1; offsets: k + 1 × 1 | none |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
+| output | adjacency.values, adjacency.offsets | ragged | i32 | values: any × 1; offsets: rows of V + 1 × 1 | rows_of=V, index_of=V |
 
 ## example.vertex_normals
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 | finite |
-| output | N | array | f64 | n × 3 | rows_of=V, finite |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 | finite |
+| output | N | array | f64 | rows of V × 3 | rows_of=V, any_value |

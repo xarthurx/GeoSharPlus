@@ -10,8 +10,8 @@ namespace Gsp;
 
 /// <summary>
 /// The base class for the Grasshopper components of a plugin. A component overrides
-/// <see cref="Solve"/>. An error of a native call or of a bundle then shows as an error
-/// message on the component.
+/// <see cref="Solve"/>. A native warning or an error of a native call or bundle then shows
+/// as a message on the component.
 /// </summary>
 public abstract class GspComponent : GH_Component {
   /// <summary>
@@ -33,14 +33,20 @@ public abstract class GspComponent : GH_Component {
   protected abstract void Solve(IGH_DataAccess da);
 
   /// <summary>
-  /// Calls <see cref="Solve"/> and shows a GspException as an error on the component.
-  /// It does not catch other exceptions: Grasshopper reports them.
+  /// Calls <see cref="Solve"/> and shows native warnings and GspException errors.
+  /// It does not catch other exceptions: Grasshopper reports them. The warnings of native
+  /// calls on other threads that Solve starts and waits for also show.
   /// </summary>
   protected sealed override void SolveInstance(IGH_DataAccess DA) {
+    CallWarningContext.Scope warnings = CallWarningContext.Open();
     try {
       Solve(DA);
     } catch (GspException e) {
       AddRuntimeMessage(GH_RuntimeMessageLevel.Error, e.Message);
+    } finally {
+      foreach (string warning in warnings.Close()) {
+        AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
+      }
     }
   }
 }

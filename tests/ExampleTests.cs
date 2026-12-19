@@ -68,6 +68,21 @@ public class ExampleTests {
   }
 
   [Fact]
+  public void VertexNormalsWarnAndUseNaNForAnUnreferencedVertex() {
+    Bundle input = new Bundle()
+        .Add("V", new double[] { 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 2, 2 }, 4, 3)
+        .Add("F", new[] { 0, 1, 2 }, 1, 3);
+    Bundle output = GspCase.Call("example.vertex_normals", "unreferenced_vertex", input);
+
+    Assert.Equal(
+        new[] { "3 N values are undefined at 1 vertex because its incident face-normal sum is zero." },
+        output.Warnings);
+    double[] normals = output.GetDoubles("N", 3);
+    AssertValues(new double[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }, normals[..9]);
+    Assert.All(normals[9..], value => Assert.True(double.IsNaN(value)));
+  }
+
+  [Fact]
   public void VertexAdjacencyOnCubeHasTheThreeCoordinateNeighbors() {
     Bundle input = ExampleShapes.Cube();
     Bundle output = GspCase.Call("example.vertex_adjacency", "unit_cube", input);
@@ -92,6 +107,21 @@ public class ExampleTests {
     Assert.Equal(new[] { 1, 2 }, actual[0]);
     Assert.Equal(new[] { 0, 2 }, actual[1]);
     Assert.Equal(new[] { 0, 1 }, actual[2]);
+  }
+
+  [Fact]
+  public void VertexAdjacencyWarnsForAnUnreferencedVertex() {
+    Bundle input = new Bundle()
+        .Add("V", new double[] { 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 2, 2 }, 4, 3)
+        .Add("F", new[] { 0, 1, 2 }, 1, 3);
+    Bundle output = GspCase.Call("example.vertex_adjacency", "unreferenced_vertex", input);
+
+    Assert.Equal(
+        new[] { "1 vertex has no incident face; its adjacency list is empty." },
+        output.Warnings);
+    int[][] actual = output.GetRaggedInts("adjacency");
+    Assert.Equal(4, actual.Length);
+    Assert.Empty(actual[3]);
   }
 
   [Fact]

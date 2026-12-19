@@ -26,10 +26,12 @@ DESCRIPTION = {
                     "dtype": "f64",
                     "cols": [2, 3],
                     "rows": 4,
-                    "rows_of": "V",
+                    "rows_of": None,
                     "index_of": None,
                     "optional": True,
                     "finite": False,
+                    "any_value": True,
+                    "range": {"min": 0, "max": 100, "min_exclusive": False},
                 },
                 {
                     "name": "parts",
@@ -37,10 +39,12 @@ DESCRIPTION = {
                     "dtype": "i32",
                     "cols": [1],
                     "rows": None,
-                    "rows_of": None,
-                    "index_of": None,
+                    "rows_of": "V",
+                    "index_of": "V",
                     "optional": False,
                     "finite": False,
+                    "any_value": False,
+                    "range": None,
                 },
                 {
                     "name": "",
@@ -52,6 +56,21 @@ DESCRIPTION = {
                     "index_of": None,
                     "optional": False,
                     "finite": True,
+                    "any_value": False,
+                    "range": None,
+                },
+                {
+                    "name": "seed",
+                    "kind": "scalar",
+                    "dtype": "i64",
+                    "cols": [1],
+                    "rows": 1,
+                    "rows_of": None,
+                    "index_of": None,
+                    "optional": False,
+                    "finite": False,
+                    "any_value": True,
+                    "range": None,
                 },
             ],
             "outputs": [
@@ -65,6 +84,8 @@ DESCRIPTION = {
                     "index_of": None,
                     "optional": False,
                     "finite": False,
+                    "any_value": False,
+                    "range": None,
                 },
                 {
                     "name": "indices",
@@ -72,10 +93,12 @@ DESCRIPTION = {
                     "dtype": "i32",
                     "cols": [1],
                     "rows": None,
-                    "rows_of": None,
+                    "rows_of": "V",
                     "index_of": "V",
                     "optional": False,
                     "finite": False,
+                    "any_value": False,
+                    "range": None,
                 },
                 {
                     "name": "two\nwords",
@@ -87,6 +110,8 @@ DESCRIPTION = {
                     "index_of": None,
                     "optional": False,
                     "finite": False,
+                    "any_value": False,
+                    "range": None,
                 },
                 {
                     "name": "two words",
@@ -98,6 +123,8 @@ DESCRIPTION = {
                     "index_of": None,
                     "optional": False,
                     "finite": False,
+                    "any_value": False,
+                    "range": None,
                 },
             ],
         },
@@ -114,6 +141,8 @@ DESCRIPTION = {
                     "index_of": None,
                     "optional": False,
                     "finite": True,
+                    "any_value": False,
+                    "range": {"min": 0, "max": None, "min_exclusive": True},
                 }
             ],
             "outputs": [],
@@ -130,19 +159,20 @@ EXPECTED = """\
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | scale | scalar | f64 | 1 × 1 | finite |
+| input | scale | scalar | f64 | 1 × 1 | range=(0, any], finite |
 
 ## zeta.run
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | values | array | f64 | 4 × 2 or 3 | optional, rows=4, rows_of=V, any_value |
-| input | parts.values, parts.offsets | ragged | i32 | values: n × 1; offsets: k + 1 × 1 | none |
-| input | V, F | mesh | V: f64; F: i32 | V: n × 3; F: m × 3 or 4 | finite |
-| output | label | string | u8 | n × 1 | none |
-| output | indices | array | i32 | n × 1 | index_of=V |
-| output | two\\nwords | array | i32 | n × 1 | none |
-| output | two words | array | i32 | n × 1 | none |
+| input | values | array | f64 | 4 × 2 or 3 | optional, rows=4, range=[0, 100], any_value |
+| input | parts.values, parts.offsets | ragged | i32 | values: any × 1; offsets: rows of V + 1 × 1 | rows_of=V, index_of=V |
+| input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
+| input | seed | scalar | i64 | 1 × 1 | any value |
+| output | label | string | u8 | any × 1 | none |
+| output | indices | array | i32 | rows of V × 1 | rows_of=V, index_of=V |
+| output | two\\nwords | array | i32 | any × 1 | none |
+| output | two words | array | i32 | any × 1 | none |
 """
 
 
@@ -288,6 +318,8 @@ class NativeInterfaceTests(TempDirTest):
                             "index_of": None,
                             "optional": False,
                             "finite": True,
+                            "any_value": False,
+                            "range": None,
                         }
                     ],
                     "outputs": [],
