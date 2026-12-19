@@ -61,6 +61,20 @@ std::string_view dtype_name(DType dtype) {
   return "unknown";
 }
 
+std::string_view geometry_name(ParamGeometry geometry) {
+  switch (geometry) {
+    case ParamGeometry::Points:
+      return "points";
+    case ParamGeometry::Vectors:
+      return "vectors";
+    case ParamGeometry::Transform:
+      return "transform";
+    case ParamGeometry::None:
+      return {};
+  }
+  return {};
+}
+
 size_t valid_utf8_sequence(std::string_view text, size_t offset) {
   const auto byte = [text](size_t index) { return static_cast<unsigned char>(text[index]); };
   const auto tail = [text, byte](size_t index) {
@@ -509,6 +523,8 @@ std::string param_json(const Param& param) {
             (param.range_max ? range_bound_json(*param.range_max) : "null") +
             ",\"min_exclusive\":" + (param.minimum_exclusive ? "true" : "false") + "}";
   }
+  const std::string_view geometry = geometry_name(param.geometry);
+  const std::string geometry_json = geometry.empty() ? "null" : json_string(geometry);
   return "{\"name\":" + json_string(view_of(param.name)) + ",\"kind\":" +
          json_string(kind_name(param.kind)) + ",\"dtype\":" + dtype +
          ",\"cols\":" + columns_json(param) + ",\"rows\":" + rows +
@@ -516,7 +532,7 @@ std::string param_json(const Param& param) {
          ",\"optional\":" + (param.is_optional ? "true" : "false") +
          ",\"finite\":" + (finite ? "true" : "false") +
          ",\"any_value\":" + (param.finite_modifier_requested ? "true" : "false") +
-         ",\"range\":" + range + "}";
+         ",\"range\":" + range + ",\"geometry\":" + geometry_json + "}";
 }
 
 std::string params_json(const std::vector<Param>& params) {
@@ -665,11 +681,39 @@ Param output_ragged(const char* name) {
 }
 
 Param input_points(const char* name) {
-  return input(name, DType::F64).cols(3);
+  Param param = input(name, DType::F64).cols(3);
+  param.geometry = ParamGeometry::Points;
+  return param;
 }
 
 Param output_points(const char* name) {
-  return output(name, DType::F64).cols(3);
+  Param param = output(name, DType::F64).cols(3);
+  param.geometry = ParamGeometry::Points;
+  return param;
+}
+
+Param input_vectors(const char* name) {
+  Param param = input(name, DType::F64).cols(3);
+  param.geometry = ParamGeometry::Vectors;
+  return param;
+}
+
+Param output_vectors(const char* name) {
+  Param param = output(name, DType::F64).cols(3);
+  param.geometry = ParamGeometry::Vectors;
+  return param;
+}
+
+Param input_transform(const char* name) {
+  Param param = input(name, DType::F64).shape(4, 4);
+  param.geometry = ParamGeometry::Transform;
+  return param;
+}
+
+Param output_transform(const char* name) {
+  Param param = output(name, DType::F64).shape(4, 4);
+  param.geometry = ParamGeometry::Transform;
+  return param;
 }
 
 Param input_mesh(const char* prefix) {

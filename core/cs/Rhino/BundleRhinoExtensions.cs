@@ -73,6 +73,21 @@ internal static class BundleRhinoExtensions {
     return bundle.Add(name, data, 4, 4);
   }
 
+  // Reads a transform from a 4 x 4 f64 array. Element (r, c) is transform[r, c].
+  public static Transform GetTransform(this Bundle bundle, string name) {
+    double[] data = bundle.GetDoubles(name, 4);
+    if (bundle.Rows(name) != 4 || data.Length != 16) {
+      throw Bad(Invariant($"array \"{name}\" must have shape 4 x 4, but its shape is {bundle.Rows(name)} x 4"));
+    }
+    Transform transform = Transform.Identity;
+    for (int r = 0; r < 4; r++) {
+      for (int c = 0; c < 4; c++) {
+        transform[r, c] = data[4 * r + c];
+      }
+    }
+    return transform;
+  }
+
   // Reads one point: an f64 array with 1 row and 3 columns.
   public static Point3d GetPoint(this Bundle bundle, string name) {
     double[] xyz = GetOneRow(bundle, name);

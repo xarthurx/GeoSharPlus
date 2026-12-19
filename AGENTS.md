@@ -27,6 +27,7 @@ example plugin that uses the core.
 | `tests/`      | Example plugin: tests, case files and the Rhino test.          |
 | `gsp.lock`    | The version and the hashes of `core/`.                         |
 | `INTERFACE.md` | The signatures of the example functions. The tool writes it.  |
+| `plugin/NativeApi.g.cs` | Typed methods for the native functions. The tool writes it. |
 
 ## Rules for a change in `core/`
 

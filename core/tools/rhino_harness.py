@@ -449,6 +449,11 @@ class Plugin:
             "",
             System.Enum.Parse(mode, "Auto"),
         )
+        transform = Rhino.Geometry.Transform.Translation(1.25, -2.5, 3.75)
+        transform_bundle = System.Activator.CreateInstance(self.find_type("Gsp.Bundle"))
+        self.call_static(
+            "Gsp.BundleRhinoExtensions", "AddTransform", transform_bundle, "M", transform
+        )
         entries = {str(self.get(e, "Name")): e for e in self.get(mixed, "Entries")}
         expect_equal(sorted(entries), ["F", "V"], "the arrays of AddMesh")
         expect_equal(
@@ -485,6 +490,19 @@ class Plugin:
         )
 
         # The native library returns the same arrays, and GetMesh makes a mesh from them.
+        echo_transform = self.call_static(
+            "Gsp.Native", "Call", "gsp.echo", transform_bundle
+        )
+        transform_back = self.call_static(
+            "Gsp.BundleRhinoExtensions", "GetTransform", echo_transform, "M"
+        )
+        for row in range(4):
+            for column in range(4):
+                expect_equal(
+                    transform_back[row, column],
+                    transform[row, column],
+                    f"transform entry {row},{column} after gsp.echo",
+                )
         echo = self.call_static("Gsp.Native", "Call", "gsp.echo", mixed)
         back = self.call_static("Gsp.BundleRhinoExtensions", "GetMesh", echo, "")
         expect_equal(back.Vertices.Count, len(vertices), "the vertex count of GetMesh")

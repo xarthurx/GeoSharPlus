@@ -83,6 +83,9 @@ class LockVerifyTests(TempDirTest):
         make_core(plugin, "2.0.0")
         copy = plugin / "core" / "tools" / "gsp.py"
         shutil.copyfile(TOOL, copy)
+        shutil.copyfile(
+            gsp.gsp_csharp.__file__, copy.with_name("gsp_csharp.py")
+        )
         elsewhere = self.tmp / "elsewhere"
         elsewhere.mkdir()
         result = run_tool("lock", cwd=elsewhere, tool=copy)

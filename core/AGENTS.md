@@ -16,8 +16,8 @@ the signature of the function. The core validates each call against it before
 your code runs, and it validates the result after your code returns.
 
 You never write `extern "C"`, `DllImport`, marshalling code or code that
-releases native memory. You write a C++ function with `GSP_FUNCTION`, and you
-call it by name with `Native.Call`.
+releases native memory. You write a C++ function with `GSP_FUNCTION`.
+Grasshopper components call a generated method in `NativeApi`.
 
 ## Layout of a plugin repository
 
@@ -26,6 +26,7 @@ call it by name with `Native.Call`.
 | `core/`                 | Upstream | This directory. Do not edit it.                  |
 | `gsp.lock`              | Tool     | Version and hashes of `core/`.                   |
 | `INTERFACE.md`          | Tool     | The signatures of all native functions.          |
+| `plugin/NativeApi.g.cs` | Tool     | Typed C# methods for the native functions.       |
 | `Directory.Build.props` | Plugin   | `GspNativeName`: the name of the native library. |
 | `native/`               | Plugin   | C++ functions and `CMakeLists.txt`.              |
 | `plugin/`               | Plugin   | The Grasshopper plugin (C#).                     |
@@ -75,6 +76,11 @@ repository and then run `gsp.py update`.
 | `gsp::input("S", gsp::f64).cols(1)` | `S` | dtype, column count, finite values |
 | `gsp::input("M", gsp::f64).shape(4, 4)` | `M` | dtype, exact shape, finite values |
 | `gsp::input_points("P")` | `P` | `f64`, 3 columns, finite values |
+| `gsp::output_points("P")` | `P` | `f64`, 3 columns, finite values |
+| `gsp::input_vectors("N")` | `N` | `f64`, 3 columns, finite values |
+| `gsp::output_vectors("N")` | `N` | `f64`, 3 columns, finite values |
+| `gsp::input_transform("M")` | `M` | `f64`, 4 x 4, finite values |
+| `gsp::output_transform("M")` | `M` | `f64`, 4 x 4, finite values |
 | `gsp::input_scalar("count", gsp::i32)` | `count` | dtype, 1 x 1. An `i32` or `i64` input scalar also needs `.range(min, max)` or `.any_value()`. |
 | `gsp::input_bool("flip")` | `flip` | `u8`, 1 x 1 |
 | `gsp::input_string("label")` | `label` | `u8`, 1 column |
@@ -180,25 +186,58 @@ factory. Use the cache factory for checks that depend only on cached data.
 
 ## Rules for C# code
 
-1. Call native code only with `Gsp.Native.Call(name, bundle)`.
-2. Build the input with `Gsp.Bundle`. Send only the arrays that the function
-   declares. Read the output from the bundle that `Native.Call` returns.
-3. Convert Rhino geometry with the Rhino extension methods of `Bundle`:
-   `AddMesh`, `GetMesh`, `AddPoints`, `GetPoints`, `AddTransform`.
-4. Derive Grasshopper components from `GspComponent` and override `Solve`.
+1. Call each native function through its generated method in `NativeApi`.
+   Do not call `Native.Call` or `Native.CallRaw` in plugin code. The interface
+   check rejects both calls.
+2. Run `python3 core/tools/gsp.py interface` after you change a signature.
+   The tool writes `INTERFACE.md` and `plugin/NativeApi.g.cs` from `gsp.describe`.
+3. Use the type mapping table below. The generated method builds the bundle,
+   calls the native function, and reads each declared output.
+4. Convert Rhino geometry with the Rhino extension methods of `Bundle`:
+   `AddMesh`, `GetMesh`, `AddPoint`, `GetPoint`, `AddPoints`, `GetPoints`,
+   `AddVector`, `GetVector`, `AddVectors`, `GetVectors`, `AddTransform` and
+   `GetTransform`.
+5. Derive Grasshopper components from `GspComponent` and override `Solve`.
    `GspComponent` shows a `GspException` as a component error and each native
    warning as a component warning. Do not add warning-specific component code.
-5. Keep `ExcludeAssets="runtime"` on the `RhinoCommon` and `Grasshopper`
+6. Keep `ExcludeAssets="runtime"` on the `RhinoCommon` and `Grasshopper`
    package references. Rhino supplies these assemblies at run time.
-6. Do not change the accessibility of the `Gsp` types. Each plugin compiles
+7. Do not change the accessibility of the `Gsp` types. Each plugin compiles
    its own copy of them.
+
+The generated methods use these C# types and bundle operations:
+
+| Signature | C# input and bundle call | C# output and bundle call |
+|---|---|---|
+| Mesh with 3 face columns | `Mesh`; `AddMesh(mesh, prefix, MeshFaces.Triangles)` | `Mesh`; `GetMesh(prefix)` |
+| Mesh with 3 or 4 face columns | `Mesh`; `AddMesh(mesh, prefix, MeshFaces.Auto)` | `Mesh`; `GetMesh(prefix)` |
+| Points with one row | `Point3d`; `AddPoint` | `Point3d`; `GetPoint` |
+| Points with any row count | `IReadOnlyList<Point3d>`; `AddPoints` | `Point3d[]`; `GetPoints` |
+| Vectors with one row | `Vector3d`; `AddVector` | `Vector3d`; `GetVector` |
+| Vectors with any row count | `IReadOnlyList<Vector3d>`; `AddVectors` | `Vector3d[]`; `GetVectors` |
+| Transform | `Transform`; `AddTransform` | `Transform`; `GetTransform` |
+| Scalar `f64`, `f32`, `i32`, `i64` | `double`, `float`, `int`, `long`; `Add` | same type; `GetDouble`, `GetFloat`, `GetInt`, `GetLong` |
+| Boolean | `bool`; `Add` | `bool`; `GetBool` |
+| String | `string`; `Add(name, text)` | `string`; `GetString` |
+| List of integer lists | `IReadOnlyList<IReadOnlyList<int>>`; `AddRagged` | `int[][]`; `GetRaggedInts` |
+| Other array with one column count | `T[]`; `Add(name, data, rows, columns)` | `T[]`; `Get<T>s(name, columns)` |
+| Other array with several or any column counts | `T[]` and an `int` column count; `Add(name, data, rows, columns)` | `T[]` and an `int` column property; `Get<T>s(name)` and `Cols(name)` |
+
+For an array with one column count, the method infers rows from the array
+length. It throws `ArgumentException` if the length is not a multiple of the
+column count. For other arrays, the method takes an `int <parameter>Columns`
+input. The result has an `int <Property>Columns` property. `T` is `double`,
+`float`, `int`, `long` or `byte` for `f64`, `f32`, `i32`, `i64` or `u8`.
+Optional inputs are nullable and follow required inputs. The method adds an
+optional input only when it has a value. An optional output is nullable and
+has a value only when its arrays are present.
 
 Example:
 
 ```csharp
-var result = Native.Call("example.mesh_centroid", new Bundle().AddMesh(mesh));
-Point3d centroid = result.GetPoint("centroid");
-double area = result.GetDouble("area");
+NativeApi.MeshCentroidResult result = NativeApi.MeshCentroid(mesh);
+Point3d centroid = result.Centroid;
+double area = result.Area;
 ```
 
 ## Procedure: add a native function
@@ -207,7 +246,7 @@ double area = result.GetDouble("area");
    If the file is new, add it to `native/CMakeLists.txt`.
 2. Build the native library. Use the preset `macos` or `windows`.
    `cd native && cmake --preset macos && cmake --build --preset macos`
-3. Write the interface listing again, and read the entry of your function.
+3. Write the interface and typed C# methods, and read the entry of your function.
    `python3 core/tools/gsp.py interface`
 4. Write a test in `tests/`. Call the function with a small input through
    `GspCase.Call(function, caseName, input)`.
@@ -219,7 +258,7 @@ double area = result.GetDouble("area");
 7. Run `dotnet test tests` again without the variable. The generic tests now
    use the new case files. Add `INTERFACE.md` and the new files in
    `tests/cases/<function name>/` to the commit.
-8. Call the function from a component in `plugin/`.
+8. Call the generated method from a component in `plugin/`.
 9. Run the acceptance command. All steps must pass.
    `python3 core/tools/gsp.py check`
 

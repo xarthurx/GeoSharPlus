@@ -21,6 +21,24 @@ GSP_FUNCTION("test.sig_missing", in, out,
 GSP_FUNCTION("test.sig_dtype", in, out, gsp::input_points("V")) {}
 GSP_FUNCTION("test.sig_cols", in, out, gsp::input("F", gsp::i32).cols(3, 4)) {}
 GSP_FUNCTION("test.sig_rows", in, out, gsp::input("M", gsp::f64).shape(4, 4)) {}
+GSP_FUNCTION("test.geometry", in, out,
+             gsp::input_vectors("N"),
+             gsp::input_transform("M"),
+             gsp::output_vectors("V"),
+             gsp::output_transform("T")) {
+  const auto vectors = in.f64("N", 3);
+  const auto transform = in.f64("M", 4);
+  out.add_f64("V", vectors.data, vectors.rows, vectors.cols);
+  out.add_f64("T", transform.data, transform.rows, transform.cols);
+}
+GSP_FUNCTION("test.geometry_bad_vector_output", in, out, gsp::output_vectors("N")) {
+  const double values[2] = {1.0, 2.0};
+  out.add_f64("N", values, 1, 2);
+}
+GSP_FUNCTION("test.geometry_bad_transform_output", in, out, gsp::output_transform("M")) {
+  const double values[12] = {};
+  out.add_f64("M", values, 3, 4);
+}
 GSP_FUNCTION("test.sig_rows_of", in, out,
              gsp::input_points("V"),
              gsp::input("S", gsp::f32).cols(1).rows_of("V")) {}
@@ -275,6 +293,63 @@ TEST_CASE("signature.dtype_columns_rows_and_parameter_order") {
   order.add_scalar("A", int32_t{1});
   check_result(support::call("test.sig_parameter_order", order.to_bytes()), 3,
                "test.sig_parameter_order: input \"A\" must have the type f64, but it has the type i32");
+}
+
+TEST_CASE("signature.vector_and_transform_geometry_use_array_validation") {
+  const double vector[3] = {1.0, 2.0, 3.0};
+  const double matrix[16] = {
+      1.0, 0.0, 0.0, 1.0,
+      0.0, 1.0, 0.0, 2.0,
+      0.0, 0.0, 1.0, 3.0,
+      0.0, 0.0, 0.0, 1.0,
+  };
+  gsp::Writer valid;
+  valid.add_f64("N", vector, 1, 3);
+  valid.add_f64("M", matrix, 4, 4);
+  const support::Result roundtrip = support::call("test.geometry", valid.to_bytes());
+  CHECK_EQ(roundtrip.status, 0);
+  if (roundtrip.status == 0) {
+    const gsp::Reader output(roundtrip.bytes.data(), roundtrip.bytes.size());
+    CHECK_EQ(output.f64("V", 3)(0, 2), 3.0);
+    CHECK_EQ(output.f64("T", 4)(2, 3), 3.0);
+  }
+
+  gsp::Writer wrong_vector;
+  wrong_vector.add_f64("N", vector, 1, 2);
+  wrong_vector.add_f64("M", matrix, 4, 4);
+  CHECK(support::call("test.geometry", wrong_vector.to_bytes()).text().find(
+            "input \"N\" must have 3 columns") != std::string::npos);
+
+  gsp::Writer wrong_transform;
+  wrong_transform.add_f64("N", vector, 1, 3);
+  wrong_transform.add_f64("M", matrix, 4, 3);
+  CHECK(support::call("test.geometry", wrong_transform.to_bytes()).text().find(
+            "input \"M\" must have 4 columns") != std::string::npos);
+
+  gsp::Writer wrong_transform_rows;
+  wrong_transform_rows.add_f64("N", vector, 1, 3);
+  wrong_transform_rows.add_f64("M", matrix, 3, 4);
+  CHECK(support::call("test.geometry", wrong_transform_rows.to_bytes()).text().find(
+            "input \"M\" must have 4 rows") != std::string::npos);
+
+  const double non_finite_vector[3] = {1.0, std::numeric_limits<double>::infinity(), 3.0};
+  gsp::Writer non_finite;
+  non_finite.add_f64("N", non_finite_vector, 1, 3);
+  non_finite.add_f64("M", matrix, 4, 4);
+  CHECK(support::call("test.geometry", non_finite.to_bytes()).text().find(
+            "accepts only finite values") != std::string::npos);
+
+  gsp::Writer empty_input;
+  const Bytes empty_bundle = empty_input.to_bytes();
+  const support::Result bad_vector_output =
+      support::call("test.geometry_bad_vector_output", empty_bundle);
+  CHECK_EQ(bad_vector_output.status, 4);
+  CHECK(bad_vector_output.text().find("output \"N\" must have 3 columns") != std::string::npos);
+
+  const support::Result bad_transform_output =
+      support::call("test.geometry_bad_transform_output", empty_bundle);
+  CHECK_EQ(bad_transform_output.status, 4);
+  CHECK(bad_transform_output.text().find("output \"M\" must have 4 rows") != std::string::npos);
 }
 
 TEST_CASE("signature.rows_of_index_and_finite_checks") {

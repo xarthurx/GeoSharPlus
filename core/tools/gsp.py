@@ -33,7 +33,11 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Iterable, Sequence
+from importlib import import_module
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+gsp_csharp = import_module("gsp_csharp")
 
 LOCK_NAME = "gsp.lock"
 SKIP_DIRS = frozenset({"__pycache__", "bin", "obj", "build"})
@@ -996,6 +1000,12 @@ def interface_parameter_row(
     any_value = parameter.get("any_value")
     if type(any_value) is not bool:
         raise ToolError(f"gsp.describe has an invalid any_value property for {name!r}")
+    geometry = parameter.get("geometry")
+    if geometry is not None and (
+        not isinstance(geometry, str)
+        or geometry not in {"points", "vectors", "transform"}
+    ):
+        raise ToolError(f"gsp.describe has an invalid geometry for {name!r}")
     cols = parameter.get("cols")
     if not isinstance(cols, list) or not all(type(value) is int for value in cols):
         raise ToolError(f"gsp.describe has invalid column counts for {name!r}")
@@ -1063,7 +1073,14 @@ def interface_parameter_row(
         properties.append("any value")
     elif float_values:
         properties.append("finite" if parameter.get("finite") is True else "any_value")
-    return (direction, arrays, str(kind), dtype, shape, ", ".join(properties) or "none")
+    return (
+        direction,
+        arrays,
+        str(geometry or kind),
+        dtype,
+        shape,
+        ", ".join(properties) or "none",
+    )
 
 
 def markdown_cell(value: str) -> str:
@@ -1215,32 +1232,18 @@ def first_different_line(expected: str, actual: str) -> int | None:
 
 def cmd_interface(args: argparse.Namespace) -> int:
     root = repo_root(args)
-    expected = render_interface(load_interface_description(root))
-    path = root / INTERFACE_NAME
-    if args.check:
-        try:
-            actual = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
-        except FileNotFoundError:
-            print(f"FAILED: {INTERFACE_NAME} is missing; first difference is line 1.")
-            print("Run python3 core/tools/gsp.py interface to write it.")
-            return 1
-        line = first_different_line(expected, actual)
-        if line is None:
-            print(f"OK: {INTERFACE_NAME} is current")
-            return 0
-        print(f"FAILED: {INTERFACE_NAME} differs at line {line}.")
-        print("Run python3 core/tools/gsp.py interface to update it.")
-        return 1
-    if args.stdout:
-        output = getattr(sys.stdout, "buffer", None)
-        if output is None:
-            sys.stdout.write(expected)
-        else:
-            output.write(expected.encode("utf-8"))
-        return 0
-    path.write_bytes(expected.encode("utf-8"))
-    print(f"wrote {INTERFACE_NAME}")
-    return 0
+    description = load_interface_description(root)
+    expected = render_interface(description)
+    try:
+        return gsp_csharp.run_interface(
+            root,
+            description,
+            expected,
+            check=args.check,
+            stdout=args.stdout,
+        )
+    except gsp_csharp.GenerationError as exc:
+        raise ToolError(str(exc)) from None
 
 
 def build_jobs() -> str:

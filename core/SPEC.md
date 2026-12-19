@@ -199,6 +199,7 @@ These conventions are not part of the binary format. Both sides use them.
 | Boolean        | 1 x 1 array of `u8`, value 0 or 1                      |
 | String         | n x 1 array of `u8`, UTF-8, no terminator              |
 | Points, vectors | n x 3 array of `f64`                                  |
+| Transform      | 4 x 4 array of `f64`, in row-major order               |
 | Triangle mesh  | `V`: n x 3 `f64`. `F`: m x 3 `i32`, zero-based         |
 | Quad mesh      | `V`: n x 3 `f64`. `F`: m x 4 `i32`, zero-based         |
 | List of integer lists | `<name>.values`: `i32`, all values end to end. `<name>.offsets`: `i32`, k + 1 values. List `i` is `values[offsets[i] .. offsets[i+1])`. |
@@ -264,6 +265,12 @@ A parameter is one input or one output. It has a kind.
 | string | `<name>`                                      | `u8`. 1 column. |
 | ragged | `<name>.values` and `<name>.offsets`          | `i32`. 1 column. The offsets start with 0, do not decrease, and end with the value count. |
 | mesh   | `V` and `F`, or `<prefix>.V` and `<prefix>.F` | `V`: `f64`, 3 columns. `F`: `i32`, with 3 or 4 columns, or with 3 columns only. Each value of `F` is a row index of `V`. |
+
+The C++ declarations `input_points` and `output_points` declare an `f64`
+array with 3 columns. `input_vectors` and `output_vectors` use the same array
+shape. `input_transform` and `output_transform` declare an `f64` array with
+shape 4 x 4. Each declaration uses the array validation rules. All values must
+be finite by default.
 
 A parameter can have these properties.
 
@@ -380,25 +387,26 @@ UTF-8.
         {"name": "", "kind": "mesh", "dtype": null, "cols": [3], "rows": null,
          "rows_of": null, "index_of": null, "optional": false, "finite": true,
          "any_value": false,
-         "range": null},
+         "range": null, "geometry": null},
         {"name": "count", "kind": "scalar", "dtype": "i32", "cols": [1], "rows": 1,
          "rows_of": null, "index_of": null, "optional": false, "finite": false,
          "any_value": false,
-         "range": {"min": 0, "max": 1000000, "min_exclusive": false}},
+         "range": {"min": 0, "max": 1000000, "min_exclusive": false},
+         "geometry": null},
         {"name": "seed", "kind": "scalar", "dtype": "i64", "cols": [1], "rows": 1,
          "rows_of": null, "index_of": null, "optional": false, "finite": false,
          "any_value": true,
-         "range": null}
+         "range": null, "geometry": null}
       ],
       "outputs": [
         {"name": "P", "kind": "array", "dtype": "f64", "cols": [3], "rows": null,
          "rows_of": null, "index_of": null, "optional": false, "finite": true,
          "any_value": false,
-         "range": null},
+         "range": null, "geometry": "points"},
         {"name": "face", "kind": "array", "dtype": "i32", "cols": [1], "rows": null,
          "rows_of": "P", "index_of": "F", "optional": false, "finite": false,
          "any_value": false,
-         "range": null}
+         "range": null, "geometry": null}
       ]
     }
   ]
@@ -407,7 +415,7 @@ UTF-8.
 
 - `functions` has each function that is not built in, sorted by name.
 - `inputs` and `outputs` have the parameters in declaration order.
-- Each parameter has the eleven members of the example, in this sequence.
+- Each parameter has the twelve members of the example, in this sequence.
 
 | Member     | Value |
 |------------|-------|
@@ -422,3 +430,4 @@ UTF-8.
 | `finite`   | Boolean. `false` if the property does not apply. |
 | `any_value` | Boolean. `true` if the declaration has `.any_value()`. |
 | `range`    | Object or `null`. The object has `min` and `max` fields, or `null` if that bound has no limit. Integer bounds are exact JSON integers. `min_exclusive` is true for an exclusive lower bound. `.greater_than(0.0)` gives `{"min":0,"max":null,"min_exclusive":true}`. |
+| `geometry` | `null`, `"points"`, `"vectors"` or `"transform"`. Geometry declarations use `f64` arrays with 3 columns, or a 4 x 4 array for a transform. |

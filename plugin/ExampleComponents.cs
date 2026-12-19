@@ -10,10 +10,6 @@ using Rhino.Geometry;
 
 namespace GspExample;
 
-// The components of the example plugin. Each Solve method has the same structure: read the
-// inputs, build a Bundle, call the native function by name, and set the outputs.
-// GspComponent shows a GspException as an error on the component.
-
 public sealed class MeshCentroidComponent : GspComponent {
   public MeshCentroidComponent()
       : base("Mesh Centroid", "Centroid", "Find the area-weighted mesh centroid and area.", "GSP", "Examples") {
@@ -33,9 +29,9 @@ public sealed class MeshCentroidComponent : GspComponent {
   protected override void Solve(IGH_DataAccess da) {
     Mesh mesh = new Mesh();
     if (!da.GetData(0, ref mesh)) return;
-    Bundle output = Native.Call("example.mesh_centroid", new Bundle().AddMesh(mesh));
-    da.SetData(0, output.GetPoint("centroid"));
-    da.SetData(1, output.GetDouble("area"));
+    NativeApi.MeshCentroidResult result = NativeApi.MeshCentroid(mesh);
+    da.SetData(0, result.Centroid);
+    da.SetData(1, result.Area);
   }
 }
 
@@ -57,9 +53,8 @@ public sealed class VertexNormalsComponent : GspComponent {
   protected override void Solve(IGH_DataAccess da) {
     Mesh mesh = new Mesh();
     if (!da.GetData(0, ref mesh)) return;
-    Bundle input = new Bundle().AddMesh(mesh, faces: MeshFaces.Triangles);
-    Bundle output = Native.Call("example.vertex_normals", input);
-    da.SetDataList(0, output.GetVectors("N"));
+    NativeApi.VertexNormalsResult result = NativeApi.VertexNormals(mesh);
+    da.SetDataList(0, result.N);
   }
 }
 
@@ -81,8 +76,7 @@ public sealed class VertexAdjacencyComponent : GspComponent {
   protected override void Solve(IGH_DataAccess da) {
     Mesh mesh = new Mesh();
     if (!da.GetData(0, ref mesh)) return;
-    var input = new Bundle().AddMesh(mesh);
-    int[][] adjacency = Native.Call("example.vertex_adjacency", input).GetRaggedInts("adjacency");
+    int[][] adjacency = NativeApi.VertexAdjacency(mesh).Adjacency;
     var tree = new GH_Structure<GH_Integer>();
     for (int i = 0; i < adjacency.Length; i++) {
       var path = new GH_Path(i);
@@ -117,9 +111,8 @@ public sealed class SmoothScalarComponent : GspComponent {
     if (!da.GetData(0, ref mesh) || !da.GetDataList(1, values)) return;
     int iterations = 1;
     bool hasIterations = da.GetData(2, ref iterations);
-    var input = new Bundle().AddMesh(mesh).Add("S", values.ToArray());
-    if (hasIterations) input.Add("iterations", iterations);
-    double[] smoothed = Native.Call("example.smooth_scalar", input).GetDoubles("S", 1);
+    int? optionalIterations = hasIterations ? iterations : null;
+    double[] smoothed = NativeApi.SmoothScalar(mesh, values.ToArray(), optionalIterations).S;
     da.SetDataList(0, smoothed);
   }
 }
@@ -147,12 +140,9 @@ public sealed class SamplePointsComponent : GspComponent {
     int count = 0;
     int seed = 0;
     if (!da.GetData(0, ref mesh) || !da.GetData(1, ref count) || !da.GetData(2, ref seed)) return;
-    var input = new Bundle().AddMesh(mesh, faces: MeshFaces.Triangles)
-        .Add("count", count)
-        .Add("seed", (long)seed);
-    Bundle output = Native.Call("example.sample_points", input);
-    da.SetDataList(0, output.GetPoints("P"));
-    da.SetDataList(1, output.GetInts("face", 1));
+    NativeApi.SamplePointsResult result = NativeApi.SamplePoints(mesh, count, seed);
+    da.SetDataList(0, result.P);
+    da.SetDataList(1, result.Face);
   }
 }
 
@@ -176,8 +166,8 @@ public sealed class TransformPointsComponent : GspComponent {
     var points = new List<Point3d>();
     Transform transform = Transform.Unset;
     if (!da.GetDataList(0, points) || !da.GetData(1, ref transform)) return;
-    var input = new Bundle().AddPoints("P", points).AddTransform("M", transform);
-    da.SetDataList(0, Native.Call("example.transform_points", input).GetPoints("P"));
+    Point3d[] moved = NativeApi.TransformPoints(points, transform).P;
+    da.SetDataList(0, moved);
   }
 }
 
@@ -204,10 +194,9 @@ public sealed class MeshSummaryComponent : GspComponent {
     if (!da.GetData(0, ref mesh)) return;
     string label = string.Empty;
     bool hasLabel = da.GetData(1, ref label);
-    var input = new Bundle().AddMesh(mesh);
-    if (hasLabel) input.Add("label", label);
-    Bundle output = Native.Call("example.mesh_summary", input);
-    da.SetData(0, output.GetString("summary"));
-    da.SetData(1, output.GetBool("is_closed"));
+    NativeApi.MeshSummaryResult result = NativeApi.MeshSummary(
+        mesh, hasLabel ? label : null);
+    da.SetData(0, result.Summary);
+    da.SetData(1, result.IsClosed);
   }
 }

@@ -12,7 +12,7 @@
 // storage, and an Eigen::Map gives it a matrix interface.
 GSP_FUNCTION("example.transform_points", in, out,
              gsp::input_points("P"),
-             gsp::input("M", gsp::f64).shape(4, 4),
+             gsp::input_transform("M"),
              gsp::output_points("P").rows_of("P")) {
   const auto points = in.f64("P", 3);
   const auto matrix = in.f64("M", 4);

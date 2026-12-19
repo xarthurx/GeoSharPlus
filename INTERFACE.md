@@ -7,7 +7,7 @@
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
 | input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
-| output | centroid | array | f64 | 1 × 3 | rows=1, finite |
+| output | centroid | points | f64 | 1 × 3 | rows=1, finite |
 | output | area | scalar | f64 | 1 × 1 | finite |
 
 ## example.mesh_summary
@@ -26,7 +26,7 @@
 | input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 | finite |
 | input | count | scalar | i32 | 1 × 1 | range=[0, 1000000] |
 | input | seed | scalar | i64 | 1 × 1 | any value |
-| output | P | array | f64 | any × 3 | finite |
+| output | P | points | f64 | any × 3 | finite |
 | output | face | array | i32 | rows of P × 1 | rows_of=P, index_of=F |
 
 ## example.smooth_scalar
@@ -42,9 +42,9 @@
 
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
-| input | P | array | f64 | any × 3 | finite |
-| input | M | array | f64 | 4 × 4 | rows=4, finite |
-| output | P | array | f64 | rows of P × 3 | rows_of=P, finite |
+| input | P | points | f64 | any × 3 | finite |
+| input | M | transform | f64 | 4 × 4 | rows=4, finite |
+| output | P | points | f64 | rows of P × 3 | rows_of=P, finite |
 
 ## example.vertex_adjacency
 
@@ -58,4 +58,4 @@
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
 | input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 | finite |
-| output | N | array | f64 | rows of V × 3 | rows_of=V, any_value |
+| output | N | vectors | f64 | rows of V × 3 | rows_of=V, any_value |

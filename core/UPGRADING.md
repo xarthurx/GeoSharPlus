@@ -14,8 +14,8 @@ the tag `v1.1.0`.
 
 | Version 1 | Version 2 |
 |-----------|-----------|
-| One `DllImport` pair for each function and platform | One exported function, `gsp_call`. C# calls a function by name. |
-| FlatBuffers schemas, `flatc` and generated code | Bundles: named numeric arrays. Each function declares its inputs and its outputs in its signature. No schema compiler and no generated code. |
+| One `DllImport` pair for each function and platform | One exported function, `gsp_call`. `gsp.py interface` writes typed methods in `NativeApi`. |
+| FlatBuffers schemas, `flatc` and generated code | Bundles: named numeric arrays. Each function declares its inputs and its outputs in its signature. No schema compiler. |
 | A function validates its input, or it does not | The core validates each call against the signature: types, shapes, indices, finite values. |
 | `GeoSharPlusNET.dll`, `GeoSharPlusCPP.dll` and `Google.FlatBuffers.dll` in each plugin | The C# core is compiled into the plugin assembly. The native library has a name that the plugin selects. |
 | A function returns `bool`. It gives no message. | A call returns a status and a message. A C++ exception does not leave the library. |
@@ -24,7 +24,7 @@ the tag `v1.1.0`.
 | `scripts/sync-upstream.ps1` | `python3 core/tools/gsp.py update` |
 | The core needs vcpkg, Eigen, libigl and FlatBuffers | The core has no dependency. The plugin adds its own dependencies. |
 | No test of the functions of a plugin | Case files replay each function on Windows and macOS. Generic tests check threads and bad input. |
-| No list of the native functions | The tool writes `INTERFACE.md` from the signatures. |
+| No list of the native functions | The tool writes `INTERFACE.md` and `plugin/NativeApi.g.cs` from the signatures. |
 
 ### Procedure: move a version 1 plugin to version 2
 
@@ -61,8 +61,11 @@ passes. Delete them only after that check.
    This helper finds Eigen 3 or downloads it if it is not installed.
 5. Convert each exported C++ function. Use the first table below. Declare
    each input and each output in the signature. `core/AGENTS.md` has the table
-   of the declarations.
-6. Convert the C# code. Use the second table below. Delete the classes that
+   of the declarations. Build the native library with the platform preset.
+   Run `python3 core/tools/gsp.py interface`. It writes `INTERFACE.md` and
+   `plugin/NativeApi.g.cs`.
+6. Convert the C# code. Use the second table below and call the generated
+   method in `NativeApi` from each component. Delete the classes that
    contain `DllImport` declarations. If a version 1 component keeps a native
    handle or a mesh in a `static` field, remove the field. All instances of
    the component share a `static` field, so two instances on one canvas can
@@ -76,8 +79,7 @@ passes. Delete them only after that check.
    - Remove the build steps and the scripts that copy the native library.
 8. Create the test project in `tests/` from `<gsp>/tests/`. Write a test for
    each function and record its case file. `core/AGENTS.md` gives the
-   procedure. Then write the interface listing:
-   `python3 core/tools/gsp.py interface`
+   procedure.
 9. Run `python3 core/tools/gsp.py check`. Do not delete the version 1 files
    until this first check passes.
 10. Delete the version 1 folders and files: `GeoSharPlusCPP/`,
@@ -117,14 +119,11 @@ before the function runs. The examples in `native/src/` show the declarations.
 
 | Version 1 | Version 2 |
 |-----------|-----------|
-| `Wrapper.ToMeshBuffer(mesh)` | `new Bundle().AddMesh(mesh)` |
-| `Wrapper.ToPointArrayBuffer(points)` | `bundle.AddPoints("P", points)` |
-| `Wrapper.ToDoubleArrayBuffer(values)` | `bundle.Add("values", values)` |
-| `Bridge.Function(buffer, buffer.Length, out IntPtr p, out int n)` | `Native.Call("<plugin>.<name>", bundle)` |
-| `Marshal.Copy`, `Marshal.FreeCoTaskMem`, `MarshalHelper.CopyAndFree` | Delete these calls. |
-| `Wrapper.FromMeshBuffer(bytes)` | `result.GetMesh()` |
-| `Wrapper.FromPointArrayBuffer(bytes)` | `result.GetPoints("P")` |
-| `if (!success) ...` | `Native.Call` throws `GspException`. `GspComponent` shows it as a component error. |
+| `Bridge.Function(buffer, buffer.Length, out IntPtr p, out int n)` | `NativeApi.MeshCentroid(mesh)`; the generated method builds the bundle and calls native code. |
+| `Wrapper.ToMeshBuffer(mesh)`, `Wrapper.ToPointArrayBuffer(points)`, `Wrapper.ToDoubleArrayBuffer(values)` | Pass the typed inputs to `NativeApi.<Method>(...)`. |
+| `Wrapper.FromMeshBuffer(bytes)`, `Wrapper.FromPointArrayBuffer(bytes)` | Read typed properties from the result, such as `result.Mesh` or `result.Centroid`. |
+| `Marshal.Copy`, `Marshal.FreeCoTaskMem`, `MarshalHelper.CopyAndFree` | Delete these calls. The generated method reads the output. |
+| `if (!success) ...` | The generated method throws `GspException`. `GspComponent` shows it as a component error. |
 
 ### Differences in behaviour
 

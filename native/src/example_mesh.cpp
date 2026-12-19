@@ -78,7 +78,7 @@ std::array<double, 3> triangle_cross(std::span<const double> a,
 // the centroid is the mean of the vertices.
 GSP_FUNCTION("example.mesh_centroid", in, out,
              gsp::input_mesh(),
-             gsp::output("centroid", gsp::f64).shape(1, 3),
+             gsp::output_points("centroid").rows(1),
              gsp::output_scalar("area", gsp::f64)) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const auto& V = mesh.V;
@@ -130,7 +130,7 @@ GSP_FUNCTION("example.mesh_centroid", in, out,
 // This function shows the Eigen adapters: gsp::map reads without a copy, gsp::add writes.
 GSP_FUNCTION("example.vertex_normals", in, out,
              gsp::input_mesh().triangles(),
-             gsp::output_points("N").rows_of("V").any_value()) {
+             gsp::output_vectors("N").rows_of("V").any_value()) {
   const gsp::MeshView mesh = gsp::read_mesh(in);
   const auto V = gsp::map(mesh.V);
   const auto& F = mesh.F;

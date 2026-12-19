@@ -174,6 +174,7 @@ EXPECTED = """\
 | output | two\\nwords | array | i32 | any × 1 | none |
 | output | two words | array | i32 | any × 1 | none |
 """
+GENERATED_API = "// generated API for interface tests\n"
 
 
 class InterfaceMarkdownTests(unittest.TestCase):
@@ -196,6 +197,36 @@ class InterfaceMarkdownTests(unittest.TestCase):
 
         self.assertEqual(text, r"a\nb\rc\\d\|e")
 
+    def test_kind_column_shows_declared_geometry(self) -> None:
+        description = {
+            "functions": [
+                {
+                    "name": "example.geometry",
+                    "inputs": [
+                        {
+                            "name": "P",
+                            "kind": "array",
+                            "dtype": "f64",
+                            "cols": [3],
+                            "rows": None,
+                            "rows_of": None,
+                            "index_of": None,
+                            "optional": False,
+                            "finite": True,
+                            "any_value": False,
+                            "range": None,
+                            "geometry": "points",
+                        }
+                    ],
+                    "outputs": [],
+                }
+            ]
+        }
+
+        text = gsp.render_interface(description)
+
+        self.assertIn("| input | P | points | f64 | any × 3 | finite |", text)
+
 
 class InterfaceCheckTests(TempDirTest):
     def check(self) -> tuple[int, str]:
@@ -205,6 +236,9 @@ class InterfaceCheckTests(TempDirTest):
             mock.patch.object(
                 gsp, "load_interface_description", return_value=DESCRIPTION
             ),
+            mock.patch.object(
+                gsp.gsp_csharp, "render_native_api", return_value=GENERATED_API
+            ),
             redirect_stdout(output),
         ):
             code = gsp.cmd_interface(args)
@@ -212,22 +246,32 @@ class InterfaceCheckTests(TempDirTest):
 
     def test_current_file_passes_after_crlf_normalization(self) -> None:
         (self.tmp / "INTERFACE.md").write_bytes(EXPECTED.replace("\n", "\r\n").encode())
+        api_path = self.tmp / "plugin" / gsp.gsp_csharp.API_NAME
+        api_path.parent.mkdir(parents=True)
+        api_path.write_bytes(GENERATED_API.replace("\n", "\r\n").encode())
 
         code, output = self.check()
 
         self.assertEqual(code, 0)
-        self.assertEqual(output, "OK: INTERFACE.md is current\n")
+        self.assertEqual(
+            output,
+            "OK: INTERFACE.md and plugin/NativeApi.g.cs are current; plugin calls use NativeApi\n",
+        )
 
     def test_missing_file_reports_line_one_and_regeneration_command(self) -> None:
         code, output = self.check()
 
         self.assertEqual(code, 1)
         self.assertIn("first difference is line 1", output)
+        self.assertIn("plugin/NativeApi.g.cs is missing", output)
         self.assertIn("python3 core/tools/gsp.py interface", output)
 
     def test_different_file_reports_first_differing_line(self) -> None:
         changed = EXPECTED.replace("# Native function interface", "# Changed", 1)
         (self.tmp / "INTERFACE.md").write_text(changed, encoding="utf-8")
+        api_path = self.tmp / "plugin" / gsp.gsp_csharp.API_NAME
+        api_path.parent.mkdir(parents=True)
+        api_path.write_text(GENERATED_API, encoding="utf-8")
 
         code, output = self.check()
 
@@ -241,6 +285,9 @@ class InterfaceCheckTests(TempDirTest):
         with (
             mock.patch.object(
                 gsp, "load_interface_description", return_value=DESCRIPTION
+            ),
+            mock.patch.object(
+                gsp.gsp_csharp, "render_native_api", return_value=GENERATED_API
             ),
             redirect_stdout(output),
         ):
@@ -256,14 +303,23 @@ class InterfaceCheckTests(TempDirTest):
             mock.patch.object(
                 gsp, "load_interface_description", return_value=DESCRIPTION
             ),
+            mock.patch.object(
+                gsp.gsp_csharp, "render_native_api", return_value=GENERATED_API
+            ),
             redirect_stdout(output),
         ):
             code = gsp.cmd_interface(args)
 
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "wrote INTERFACE.md\n")
+        self.assertEqual(
+            output.getvalue(), "wrote INTERFACE.md\nwrote plugin/NativeApi.g.cs\n"
+        )
         self.assertEqual(
             (self.tmp / "INTERFACE.md").read_bytes(), EXPECTED.encode("utf-8")
+        )
+        self.assertEqual(
+            (self.tmp / "plugin" / gsp.gsp_csharp.API_NAME).read_bytes(),
+            GENERATED_API.encode("utf-8"),
         )
 
 

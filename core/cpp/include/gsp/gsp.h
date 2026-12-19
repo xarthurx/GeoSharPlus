@@ -88,6 +88,7 @@ class WriterError : public Error {
 
 enum class ParamDirection : uint8_t { Input, Output };
 enum class ParamKind : uint8_t { Array, Scalar, String, Ragged, Mesh };
+enum class ParamGeometry : uint8_t { None, Points, Vectors, Transform };
 using RangeBound = std::variant<int64_t, uint64_t, double>;
 
 // A parameter declaration. Names and references point to the supplied string literals.
@@ -95,6 +96,7 @@ using RangeBound = std::variant<int64_t, uint64_t, double>;
 struct Param {
   ParamDirection direction = ParamDirection::Input;
   ParamKind kind = ParamKind::Array;
+  ParamGeometry geometry = ParamGeometry::None;
   const char* name = nullptr;
   DType dtype = DType::F64;
   std::vector<uint32_t> column_counts;
@@ -161,6 +163,10 @@ Param input_ragged(const char* name);
 Param output_ragged(const char* name);
 Param input_points(const char* name);
 Param output_points(const char* name);
+Param input_vectors(const char* name);
+Param output_vectors(const char* name);
+Param input_transform(const char* name);
+Param output_transform(const char* name);
 Param input_mesh(const char* prefix = "");
 Param output_mesh(const char* prefix = "");
 

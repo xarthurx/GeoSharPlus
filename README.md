@@ -28,7 +28,7 @@ A native function:
 ```cpp
 GSP_FUNCTION("example.transform_points", in, out,
              gsp::input_points("P"),                    // f64, n x 3, finite values
-             gsp::input("M", gsp::f64).shape(4, 4),
+             gsp::input_transform("M"),
              gsp::output_points("P").rows_of("P")) {    // one output point for each input point
   const auto P = gsp::map(in.f64("P", 3));             // Eigen views of the input. No copy.
   const auto M = gsp::map(in.f64("M", 4));
@@ -44,8 +44,8 @@ GSP_FUNCTION("example.transform_points", in, out,
 The call from a Grasshopper component:
 
 ```csharp
-var input = new Bundle().AddPoints("P", points).AddTransform("M", transform);
-Point3d[] moved = Native.Call("example.transform_points", input).GetPoints("P");
+NativeApi.TransformPointsResult result = NativeApi.TransformPoints(points, transform);
+Point3d[] moved = result.P;
 ```
 
 You do not write `extern "C"`, `DllImport`, marshalling code or code that releases memory.
@@ -76,7 +76,7 @@ python3 core/tools/gsp.py check
 | Signature, at each call | The input and the output of each call agree with the declaration of the function: names, types, shapes, row counts, indices, finite values. |
 | `gsp.py verify` | The copy of the core in the plugin is not modified. |
 | Export test | The native library exports only the three `gsp_` functions. On macOS, the library is arm64 with a minimum OS of 12.4. |
-| `gsp.py interface --check` | `INTERFACE.md` agrees with the signatures in the native library. |
+| `gsp.py interface --check` | `INTERFACE.md` and `NativeApi.g.cs` agree with the signatures. Plugin C# files use `NativeApi`. |
 | `Replay` | Each recorded call gives the recorded output on this platform, with empty caches and after other calls. |
 | `EachFunctionHasACase` | Each native function has one recorded call or more. |
 | `ThreadsGiveTheSameOutput` | Concurrent calls give the same output as one call. |
@@ -88,7 +88,7 @@ A recorded call is a case file: a small binary file in `tests/cases/` with the i
 The checks have limits:
 
 - A case file records what a function did. It does not prove that the result is correct. A test of yours must assert a result that you know from a different source.
-- The name of an array is a string. A wrong name is an error at the first call, not at compile time.
+- `NativeApi` makes function, input and output names compile-time checks in plugin components. The check does not prove that the computed result is correct.
 - `gsp.py check` does not start Rhino. It compiles the Rhino adapter and the components, and it does not run them. The Rhino test runs them.
 
 ## The Rhino test
