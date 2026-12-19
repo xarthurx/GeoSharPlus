@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -713,7 +714,15 @@ def run_interface(
         else str(api_path)
     )
     if stdout:
-        print(interface_text, end="")
+        # Write UTF-8 bytes on each platform. On Windows, the text layer of a pipe uses the
+        # code page of the system (for example cp1252), and the listing contains "×".
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is None:
+            sys.stdout.write(interface_text)
+        else:
+            sys.stdout.flush()
+            buffer.write(interface_text.encode("utf-8"))
+            buffer.flush()
         return 0
     if check:
         failures: list[str] = []

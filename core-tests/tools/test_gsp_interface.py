@@ -438,7 +438,7 @@ API void gsp_free(uint8_t *buffer) { free(buffer); }
         )
         self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
 
-        result = run_tool("--root", self.tmp, "interface", "--stdout")
+        result = run_tool("--root", self.tmp, "interface", "--stdout", encoding="utf-8")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, gsp.render_interface(description))

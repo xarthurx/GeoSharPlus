@@ -47,11 +47,14 @@ def run_tool(
     cwd: Path | None = None,
     tool: Path = TOOL,
     env: dict[str, str] | None = None,
+    encoding: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run the tool in a new process. Return the exit code and the output.
 
     The process does not get GSP_RECORD_DIR from the environment of the test run,
     because the command check does not start with it. `env` adds variables.
+    `encoding` decodes the output. The default is the encoding of the locale. Give
+    "utf-8" for a command that writes UTF-8 bytes, for example interface --stdout.
     """
     command = [sys.executable, str(tool), *(str(argument) for argument in arguments)]
     environment = {
@@ -59,7 +62,13 @@ def run_tool(
     }
     environment.update(env or {})
     return subprocess.run(
-        command, capture_output=True, text=True, cwd=cwd, check=False, env=environment
+        command,
+        capture_output=True,
+        text=True,
+        encoding=encoding,
+        cwd=cwd,
+        check=False,
+        env=environment,
     )
 
 

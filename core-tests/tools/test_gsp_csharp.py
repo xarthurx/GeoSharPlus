@@ -472,10 +472,30 @@ class InterfaceArtifactTests(TempDirTest):
             )
 
         self.assertEqual(code, 0)
-        self.assertEqual((self.tmp / "INTERFACE.md").read_text(), self.interface)
-        self.assertEqual((self.tmp / "plugin" / csharp.API_NAME).read_text(), self.expected_api)
+        # The tool writes UTF-8. A read without an encoding uses the code page of the system
+        # on Windows (cp1252 on the CI machines) and fails for the character "×".
+        self.assertEqual(
+            (self.tmp / "INTERFACE.md").read_text(encoding="utf-8"), self.interface
+        )
+        self.assertEqual(
+            (self.tmp / "plugin" / csharp.API_NAME).read_text(encoding="utf-8"),
+            self.expected_api,
+        )
         self.assertIn("wrote INTERFACE.md", output.getvalue())
         self.assertIn("wrote plugin/NativeApi.g.cs", output.getvalue())
+
+    def test_stdout_writes_utf8_bytes_with_a_cp1252_stream(self) -> None:
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", newline="")
+        interface = "| V: any × 3 |\n"
+        with redirect_stdout(stream):
+            code = csharp.run_interface(
+                self.tmp, self.description, interface, check=False, stdout=True
+            )
+        stream.flush()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(raw.getvalue(), interface.encode("utf-8"))
 
     def test_gsp_plugin_directory_property_selects_destination(self) -> None:
         (self.tmp / "Directory.Build.props").write_text(
