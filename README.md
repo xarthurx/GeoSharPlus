@@ -21,6 +21,7 @@ Bundle <--Parse---  bytes, then gsp_free  <-- bytes
 - Each call sends one bundle and receives one bundle. A bundle is a set of named numeric arrays.
 - Each native function declares its inputs and its outputs. This signature is the schema of the function. The core validates each call against it before the function runs, and it validates the result after the function returns.
 - A C++ exception does not leave the native library. C# receives a status and a message.
+- A function can give warnings with its result, for example if a value is not defined at one vertex. `GspComponent` shows each warning on the component.
 - The C# core is source code in the plugin assembly, and the native library has a name that the plugin selects. Two plugins in one Rhino process do not share a file name.
 
 A native function:
@@ -48,6 +49,8 @@ NativeApi.TransformPointsResult result = NativeApi.TransformPoints(points, trans
 Point3d[] moved = result.P;
 ```
 
+`python3 core/tools/gsp.py interface` writes the class `NativeApi` (`plugin/NativeApi.g.cs`) from the signatures. A wrong function name, input name or output name is thus a compile error.
+
 You do not write `extern "C"`, `DllImport`, marshalling code or code that releases memory.
 
 A mesh is one declaration. The core then validates the two arrays and each vertex index of each face before the function reads them:
@@ -55,7 +58,7 @@ A mesh is one declaration. The core then validates the two arrays and each verte
 ```cpp
 GSP_FUNCTION("example.vertex_normals", in, out,
              gsp::input_mesh().triangles(),
-             gsp::output_points("N").rows_of("V")) {
+             gsp::output_vectors("N").rows_of("V").any_value()) {  // NaN if a vertex has no normal
   const gsp::MeshView mesh = gsp::read_mesh(in);
   ...
 }
@@ -73,7 +76,7 @@ python3 core/tools/gsp.py check
 
 | Check | What it proves |
 |-------|----------------|
-| Signature, at each call | The input and the output of each call agree with the declaration of the function: names, types, shapes, row counts, indices, finite values. |
+| Signature, at each call | The input and the output of each call agree with the declaration of the function: names, types, shapes, row counts, indices, value ranges, finite values. |
 | `gsp.py verify` | The copy of the core in the plugin is not modified. |
 | Export test | The native library exports only the three `gsp_` functions. On macOS, the library is arm64 with a minimum OS of 12.4. |
 | `gsp.py interface --check` | `INTERFACE.md` and `NativeApi.g.cs` agree with the signatures. Plugin C# files use `NativeApi`. |
@@ -81,6 +84,7 @@ python3 core/tools/gsp.py check
 | `EachFunctionHasACase` | Each native function has one recorded call or more. |
 | `ThreadsGiveTheSameOutput` | Concurrent calls give the same output as one call. |
 | `BadInputDoesNotCrash` | A changed input gives a result or an error. It does not stop the process. |
+| `SmallInputChangesGiveSmallOutputChanges` | A change of 1 ulp in the floating-point inputs gives only a small change in the output. A result that depends on rounding fails. |
 | `gsp.py check-package` | The package has no assembly that Rhino supplies and no version 1 file. Its native library has the correct name and architecture. |
 
 A recorded call is a case file: a small binary file in `tests/cases/` with the input and the output of one call. CI replays the same case files on Windows x64 and on macOS arm64.
@@ -132,6 +136,7 @@ The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for
 | `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp/cache.h`, the sources and the CMake helper. |
 | `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
 | `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
+| `core/tools/gsp_csharp.py` | Writes `plugin/NativeApi.g.cs`. `gsp.py interface` calls it. |
 | `core/tools/gsp_rhino.py` | Runs the Rhino test in the Rhino 8 that is open. `rhino_harness.py` is its part that runs in Rhino. |
 | `core-tests/` | Tests of the core. |
 | `native/`, `plugin/`, `tests/` | The example plugin: seven C++ functions, their components, their tests and the Rhino test. |
