@@ -20,6 +20,7 @@ internal sealed class CaseFile {
   private const string RtolEntry = "__rtol";
   private const string AtolEntry = "__atol";
   private const string LooseEntry = "__loose";
+  private const string UnstableEntry = "__unstable";
   private const string InputPrefix = "in/";
   private const string OutputPrefix = "out/";
   private const int MaxNameBytes = 255;
@@ -29,7 +30,7 @@ internal sealed class CaseFile {
   private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
   private CaseFile(string function, Bundle input, Bundle? output, string? error,
-                   double? rtol, double? atol, string[]? loose) {
+                   double? rtol, double? atol, string[]? loose, bool stable) {
     Function = function;
     Input = input;
     Output = output;
@@ -39,6 +40,7 @@ internal sealed class CaseFile {
     HasExplicitRtol = rtol.HasValue;
     HasExplicitAtol = atol.HasValue;
     Loose = loose is null ? null : Array.AsReadOnly(loose);
+    IsStable = stable;
   }
 
   public string Function { get; }
@@ -63,12 +65,16 @@ internal sealed class CaseFile {
 
   public IReadOnlyList<string>? Loose { get; }
 
+  // False when this successful case opts out of the small-input-change check.
+  public bool IsStable { get; }
+
   public bool IsErrorCase => Error is not null;
 
   // Creates a case that expects an output bundle. A null tolerance means the default.
   public static CaseFile ForSuccess(string function, Bundle input, Bundle output,
                                     double? rtol = null, double? atol = null,
-                                    IReadOnlyList<string>? loose = null) {
+                                    IReadOnlyList<string>? loose = null,
+                                    bool stable = true) {
     CheckFunctionAndInput(function, input);
     ArgumentNullException.ThrowIfNull(output);
     CheckNames(output, OutputPrefix, nameof(output));
@@ -78,7 +84,7 @@ internal sealed class CaseFile {
     if (LooseProblem(output, copiedLoose) is { } problem) {
       throw new ArgumentException(problem, nameof(loose));
     }
-    return new CaseFile(function, input, output, null, rtol, atol, copiedLoose);
+    return new CaseFile(function, input, output, null, rtol, atol, copiedLoose, stable);
   }
 
   // Creates a case that expects an error. The error message must contain the text `error`.
@@ -90,7 +96,7 @@ internal sealed class CaseFile {
           "The error text is empty. Give a part of the error message that the case expects.",
           nameof(error));
     }
-    return new CaseFile(function, input, null, error, null, null, null);
+    return new CaseFile(function, input, null, error, null, null, null, true);
   }
 
   // Returns true if the name matches [a-z0-9_]+(\.[a-z0-9_]+)+ (SPEC section 2).
@@ -141,6 +147,9 @@ internal sealed class CaseFile {
     if (Loose is { } loose) {
       bundle.Add(LooseEntry, string.Join("\n", loose));
     }
+    if (!IsStable) {
+      bundle.Add(UnstableEntry, true);
+    }
     return bundle;
   }
 
@@ -159,6 +168,7 @@ internal sealed class CaseFile {
     double? atol = null;
     string[]? loose = null;
     bool hasLoose = false;
+    bool stable = true;
     var input = new Bundle();
     var output = new Bundle();
     foreach (BundleEntry entry in bundle.Entries) {
@@ -189,12 +199,20 @@ internal sealed class CaseFile {
             hasLoose = true;
             break;
           }
+        case UnstableEntry:
+          if (entry.DType != DType.U8 || entry.Rows != 1 || entry.Cols != 1 ||
+              ((byte[])entry.Data)[0] != 1) {
+            throw Malformed("the entry \"__unstable\" must be the true boolean value " +
+                            "(a u8 scalar with value 1)");
+          }
+          stable = false;
+          break;
         default:
           if (!TryCopy(entry, InputPrefix, input) && !TryCopy(entry, OutputPrefix, output)) {
             throw Malformed(
                 $"the entry {CaseText.Quote(entry.Name)} is not an entry of a case file. " +
                 "A case file has only the entries \"__fn\", \"in/<name>\", \"out/<name>\", " +
-                "\"__error\", \"__rtol\", \"__atol\" and \"__loose\"");
+                "\"__error\", \"__rtol\", \"__atol\", \"__loose\" and \"__unstable\"");
           }
           break;
       }
@@ -202,6 +220,10 @@ internal sealed class CaseFile {
     if (error is not null && hasLoose) {
       throw Malformed("the case has the entry \"__error\" and the entry \"__loose\". " +
                       "A case that expects an error has no \"__loose\" entry");
+    }
+    if (error is not null && !stable) {
+      throw Malformed("the case has the entry \"__error\" and the entry \"__unstable\". " +
+                      "A case that expects an error cannot opt out of the stability check");
     }
     if (error is not null && output.Count > 0) {
       throw Malformed(Invariant($"the case has the entry \"__error\" and {output.Count} ") +
@@ -216,7 +238,8 @@ internal sealed class CaseFile {
       }
     }
     output.SetWarnings(bundle.Warnings);
-    return new CaseFile(function, input, error is null ? output : null, error, rtol, atol, loose);
+    return new CaseFile(function, input, error is null ? output : null, error,
+                        rtol, atol, loose, stable);
   }
 
   // Reads a case file. Throws GspException (BadInput) if the file is not a valid case.

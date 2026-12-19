@@ -221,6 +221,7 @@ A case file records one call. It is a bundle with the extension `.gspb`.
 | `__rtol`      | `f64` scalar, optional. Default 1e-9.                      |
 | `__atol`      | `f64` scalar, optional. Default 1e-12.                     |
 | `__loose`     | String, optional. Names of output arrays, with `\n` between the names. |
+| `__unstable`  | True `u8` scalar, optional. The case opts out of `SmallInputChangesGiveSmallOutputChanges`. |
 | `__warnings`  | String, optional. The warning messages of the expected successful call, with `\n` between messages. |
 
 A replay calls the function with the `in/` entries and compares the result
@@ -239,6 +240,8 @@ with the `out/` entries:
   warnings.
 - `ThreadsGiveTheSameOutput` compares each warning list with the reference call
   exactly, in count, order and text.
+- `SmallInputChangesGiveSmallOutputChanges` skips a successful case that has the
+  entry `__unstable`. The other generic tests still use that case.
 - For an output array whose name is in `__loose`, only the name, the dtype and
   the column count must be equal. The values and the row count can be
   different. Use `__loose` only for an output that is different on a second

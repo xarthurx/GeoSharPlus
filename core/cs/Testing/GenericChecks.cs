@@ -235,6 +235,68 @@ internal static class GenericChecks {
     return failures;
   }
 
+  // Calls each successful stable case with one ULP changed in each eligible floating-point
+  // input array. Each result must stay within the stability tolerance of the recorded output.
+  public static IReadOnlyList<string> SmallInputChangesGiveSmallOutputChanges(
+      string casesDir, NativeAccess native, string? tracePath = null) {
+    ArgumentNullException.ThrowIfNull(casesDir);
+    ArgumentNullException.ThrowIfNull(native);
+    using var trace = MakeTrace(tracePath, nameof(SmallInputChangesGiveSmallOutputChanges));
+    var failures = new List<string>();
+    var stableCases = new List<LoadedCase>();
+    foreach (LoadedCase loaded in CaseFolder.Load(casesDir)) {
+      if (loaded.Case is not { } testCase) {
+        failures.Add($"{loaded.RelativePath}: {loaded.Problem ?? "the case is malformed"}");
+      } else if (!testCase.IsErrorCase && testCase.IsStable) {
+        stableCases.Add(loaded);
+      }
+    }
+    if (stableCases.Count == 0) {
+      return failures;
+    }
+
+    IReadOnlyList<string> functions = Functions(
+        native, trace, "<function list>", "read registered functions");
+    var rangeFailures = new List<string>();
+    Dictionary<string, Dictionary<string, InputValueRange>> ranges =
+        ReadRanges(native, functions, trace, rangeFailures);
+    failures.AddRange(rangeFailures);
+    if (rangeFailures.Count > 0) {
+      return failures;
+    }
+
+    var caches = new CacheClearer(native);
+    foreach (LoadedCase loaded in stableCases) {
+      CaseFile testCase = loaded.Case!;
+      ranges.TryGetValue(testCase.Function, out Dictionary<string, InputValueRange>? inputRanges);
+      Bundle changedInput = InputMutations.OneUlpChange(testCase.Input, inputRanges);
+      caches.Clear(trace, loaded.RelativePath, "before one-ULP input change");
+      NativeResult result = Call(native, testCase.Function, changedInput.ToBytes(), trace,
+                                 loaded.RelativePath, "one-ULP input change");
+      if (result.Output is not { } changedOutput) {
+        failures.Add($"{StabilityContext(testCase, loaded.RelativePath)}: array \"<call>\": " +
+                     $"expected status 0 and a result, but {result.Describe()}. " +
+                     StabilityRepair);
+        continue;
+      }
+
+      foreach (string difference in BundleComparer.CompareSmallInputChange(
+                   testCase.Output!, changedOutput, testCase.Loose)) {
+        failures.Add($"{StabilityContext(testCase, loaded.RelativePath)}: {difference}. " +
+                     StabilityRepair);
+      }
+    }
+    caches.Report(failures);
+    return failures;
+  }
+
+  private const string StabilityRepair =
+      "Make the function stable. If this case tests an exact degeneracy on purpose, " +
+      "record it with GspCase.Call(..., stable: false) and put the reason in a comment beside the call.";
+
+  private static string StabilityContext(CaseFile testCase, string caseFile) =>
+      $"function {testCase.Function}, case file {CaseText.Quote(caseFile)}";
+
   private static Dictionary<string, Dictionary<string, InputValueRange>> ReadRanges(
       NativeAccess native, IReadOnlyList<string> functions, CallTrace? trace,
       List<string> failures) {

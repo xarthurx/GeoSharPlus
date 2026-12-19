@@ -42,10 +42,11 @@ internal static class GspCase {
   // Calls the function and returns its output. In record mode, the call also writes the case
   // file "<GSP_RECORD_DIR>/<function>/<caseName>.gspb". The default tolerances are rtol 1e-9
   // and atol 1e-12. `loose` names outputs whose values and row counts can differ across platforms.
+  // Set `stable` to false only when the case tests an exact degeneracy on purpose.
   public static Bundle Call(string function, string caseName, Bundle input,
                             double? rtol = null, double? atol = null,
-                            IReadOnlyList<string>? loose = null) =>
-      Call(RecordDir, function, caseName, input, rtol, atol, loose);
+                            IReadOnlyList<string>? loose = null, bool stable = true) =>
+      Call(RecordDir, function, caseName, input, rtol, atol, loose, stable);
 
   // Calls the function and expects an error whose message contains messagePart. If status is
   // set, the call must also return that status. In record mode, the call records messagePart.
@@ -57,14 +58,14 @@ internal static class GspCase {
   // that the call does not record.
   internal static Bundle Call(string? recordDir, string function, string caseName, Bundle input,
                               double? rtol = null, double? atol = null,
-                              IReadOnlyList<string>? loose = null) {
+                              IReadOnlyList<string>? loose = null, bool stable = true) {
     CheckArguments(function, caseName, input);
     CaseFile.CheckTolerance(rtol, nameof(rtol));
     CaseFile.CheckTolerance(atol, nameof(atol));
     Bundle output = Native.Call(function, input);
     if (!string.IsNullOrEmpty(recordDir)) {
       Record(recordDir, function, caseName,
-             CaseFile.ForSuccess(function, input, output, rtol, atol, loose));
+             CaseFile.ForSuccess(function, input, output, rtol, atol, loose, stable));
     }
     return output;
   }

@@ -1,5 +1,5 @@
 #nullable enable
-// GeoSharPlus core: the changed inputs that the check BadInputDoesNotCrash sends.
+// GeoSharPlus core: changed input bundles used by the generic checks.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -21,6 +21,36 @@ internal readonly record struct InputValueRange(
 
 internal static class InputMutations {
   public const string NoInputBundle = "no input bundle";
+
+  // Returns one copy of the input. In each multi-row f64 or f32 array, every seventh value
+  // from index 3 moves by one ULP. Other values and arrays keep their value and order.
+  public static Bundle OneUlpChange(
+      Bundle input, IReadOnlyDictionary<string, InputValueRange>? ranges = null) {
+    ArgumentNullException.ThrowIfNull(input);
+    var changed = new Bundle();
+    foreach (BundleEntry entry in input.Entries) {
+      Array data = (Array)entry.Data.Clone();
+      if (entry.Rows > 1) {
+        InputValueRange? range = null;
+        if (ranges is not null && ranges.TryGetValue(entry.Name, out InputValueRange found)) {
+          if (found.DType != entry.DType) {
+            throw new InvalidOperationException(
+                $"The declared range for array {CaseText.Quote(entry.Name)} has the type " +
+                $"{Bundle.DTypeName(found.DType)}, but the input has type " +
+                $"{Bundle.DTypeName(entry.DType)}.");
+          }
+          range = found;
+        }
+        if (entry.DType == DType.F64) {
+          ChangeDoubles((double[])data, range);
+        } else if (entry.DType == DType.F32) {
+          ChangeFloats((float[])data, range);
+        }
+      }
+      changed.AddEntry(entry.Name, entry.DType, data, entry.Rows, entry.Cols);
+    }
+    return changed;
+  }
 
   // Returns the changed inputs for one input bundle. The list depends only on the bundle,
   // and its order is fixed. Each change replaces one entry. The other entries stay as they
@@ -67,6 +97,54 @@ internal static class InputMutations {
       }
       AddRangeMutations(mutations, entry, Add, range);
     }
+  }
+
+  private static void ChangeDoubles(double[] values, InputValueRange? range) {
+    for (long index = 3; index < values.Length; index += 7) {
+      double original = values[(int)index];
+      if (!double.IsFinite(original)) {
+        continue;
+      }
+      double next = Math.BitIncrement(original);
+      if (!IsFiniteAndInRange(next, range)) {
+        next = Math.BitDecrement(original);
+        if (!IsFiniteAndInRange(next, range)) {
+          continue;
+        }
+      }
+      values[(int)index] = next;
+    }
+  }
+
+  private static void ChangeFloats(float[] values, InputValueRange? range) {
+    for (long index = 3; index < values.Length; index += 7) {
+      float original = values[(int)index];
+      if (!float.IsFinite(original)) {
+        continue;
+      }
+      float next = MathF.BitIncrement(original);
+      if (!IsFiniteAndInRange(next, range)) {
+        next = MathF.BitDecrement(original);
+        if (!IsFiniteAndInRange(next, range)) {
+          continue;
+        }
+      }
+      values[(int)index] = next;
+    }
+  }
+
+  private static bool IsFiniteAndInRange(double value, InputValueRange? range) {
+    if (!double.IsFinite(value)) {
+      return false;
+    }
+    if (range is not { } bounds) {
+      return true;
+    }
+    if (bounds.MinimumFloat is { } minimum &&
+        (bounds.MinimumExclusive ? value <= minimum : value < minimum)) {
+      return false;
+    }
+    return bounds.MaximumFloat is not { } maximum || value <= maximum;
   }
 
   private static void AddEntryMutations(

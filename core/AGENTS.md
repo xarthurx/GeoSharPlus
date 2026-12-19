@@ -266,7 +266,7 @@ double area = result.Area;
 5. Assert a result that you know from a different source: an analytic value,
    an invariant, or a second implementation.
 6. Run the test until it passes. Then record the case files. A run that
-   records skips the four generic tests.
+   records skips the five generic tests.
    `GSP_RECORD_DIR="$PWD/tests/cases" dotnet test tests`
 7. Run `dotnet test tests` again without the variable. The generic tests now
    use the new case files. Add `INTERFACE.md` and the new files in
@@ -282,7 +282,7 @@ its test. The second call of a recording run uses the cache.
 
 ## Tests that run for each function
 
-`dotnet test tests` runs your tests and four generic tests. The generic tests
+`dotnet test tests` runs your tests and five generic tests. The generic tests
 use the case files in `tests/cases/`.
 
 | Test                       | What it proves                                           |
@@ -291,6 +291,7 @@ use the case files in `tests/cases/`.
 | `EachFunctionHasACase`     | Each registered function has one case file or more.      |
 | `ThreadsGiveTheSameOutput` | Concurrent calls give the output of one call before them. The threads start with empty caches. |
 | `BadInputDoesNotCrash`     | Changed inputs give a result or an error, not a crash and not a call that does not return. |
+| `SmallInputChangesGiveSmallOutputChanges` | A one-ULP input change does not cause a large output change. The check skips a case with `__unstable`. |
 
 CI runs the same case files on Windows x64 and macOS arm64. A difference
 between the platforms fails `Replay`.
@@ -300,6 +301,21 @@ remove, name its array in the `loose` argument of `GspCase.Call`. `Replay`
 then compares only the dtype and the column count of that array. Random
 numbers from a library are such a reason. `ThreadsGiveTheSameOutput` always
 compares all values, so each function must be deterministic on one platform.
+
+`SmallInputChangesGiveSmallOutputChanges` changes every seventh value from
+index 3 in each multi-row `f64` or `f32` input array by one ULP. It compares
+the result with the recorded output and requires the warnings to match. A
+failure on a normal input is a numerical defect. Correct the function.
+
+Use `GspCase.Call(..., stable: false)` only when a case tests an exact
+degeneracy on purpose, such as a face with zero area. Add a comment beside
+the call that says why the case is unstable. The other generic tests still
+use the case. A normal input that fails this check needs a function fix, not
+the opt-out.
+
+In the igMesh trial, `igmesh.planarize_quads` moved vertices by a large amount
+after a one-ULP input change, and it gave different results on Windows and
+macOS. Treat this as a numerical defect and correct the planarization function.
 
 Each generic test writes a JSONL trace before and after each native call. A
 start event names the test, function, case, pass and thread. If native code

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Gsp;
 
-// The four generic tests of a plugin. They run for each native function, from the case files
+// The five generic tests of a plugin. They run for each native function, from the case files
 // of the cases folder. GenericChecks has the checks. A project gets this class if it sets
 // GspTesting to true.
 public class GspGenericTests {
@@ -47,6 +47,15 @@ public class GspGenericTests {
                  GenericChecks.BadInputDoesNotCrash(
                      CasesDirectory(), NativeAccess.Real, TimeLimit(),
                      TracePath(nameof(BadInputDoesNotCrash))));
+  }
+
+  [Fact]
+  public void SmallInputChangesGiveSmallOutputChanges() {
+    SkipIfTheRunRecords();
+    FailIfNeeded(nameof(SmallInputChangesGiveSmallOutputChanges),
+                 GenericChecks.SmallInputChangesGiveSmallOutputChanges(
+                     CasesDirectory(), NativeAccess.Real,
+                     TracePath(nameof(SmallInputChangesGiveSmallOutputChanges))));
   }
 
   // A run with GSP_RECORD_DIR writes case files while the tests run. The generic tests

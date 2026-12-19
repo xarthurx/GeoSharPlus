@@ -140,6 +140,42 @@ public class TestingLibraryTests {
   }
 
   [Fact]
+  public void StableFlagWritesAndReadsTheUnstableCaseMarker() {
+    Bundle input = new Bundle().Add("x", 1);
+    Bundle output = new Bundle().Add("result", 2);
+    CaseFile stable = CaseFile.ForSuccess("example.test", input, output);
+    CaseFile unstable = CaseFile.ForSuccess("example.test", input, output, stable: false);
+
+    CaseFile parsedStable = CaseFile.FromBundle(Bundle.Parse(stable.ToBytes()));
+    Bundle unstableBundle = Bundle.Parse(unstable.ToBytes());
+    CaseFile parsedUnstable = CaseFile.FromBundle(unstableBundle);
+
+    Assert.True(parsedStable.IsStable);
+    Assert.True(unstableBundle.GetBool("__unstable"));
+    Assert.False(parsedUnstable.IsStable);
+    Assert.Equal(unstable.ToBytes(), parsedUnstable.ToBytes());
+  }
+
+  [Fact]
+  public void GspCaseCallRecordsTheUnstableOptOut() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle()
+        .Add("P", new double[] { 1, 2, 3 }, 1, 3)
+        .Add("M", new double[] {
+          1, 0, 0, 0,
+          0, 1, 0, 0,
+          0, 0, 1, 0,
+          0, 0, 0, 1
+        }, 4, 4);
+
+    GspCase.Call(folder.Path, "example.transform_points", "unstable", input, stable: false);
+
+    CaseFile recorded = CaseFile.Read(
+        GspCase.CasePath(folder.Path, "example.transform_points", "unstable"));
+    Assert.False(recorded.IsStable);
+  }
+
+  [Fact]
   public void CaseFileRecordsWarningsAsOutputMetadata() {
     Bundle input = new Bundle().Add("x", 1);
     Bundle output = Bundle.Parse(
@@ -185,6 +221,10 @@ public class TestingLibraryTests {
         "a tolerance must be 0 or larger");
     AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__atol", -1.0),
         "a tolerance must be 0 or larger");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__unstable", false),
+        "entry \"__unstable\" must be the true boolean value");
+    AssertMalformed(new Bundle().Add("__fn", "example.test").Add("__error", "bad")
+        .Add("__unstable", true), "has the entry \"__error\" and the entry \"__unstable\"");
   }
 
   [Fact]
@@ -254,6 +294,38 @@ public class TestingLibraryTests {
     Assert.Contains("\"weights\": all values are +Infinity", descriptions);
     Assert.Contains("\"weights\": all values are 0", descriptions);
     Assert.Contains("\"weights\": the first value is NaN", descriptions);
+  }
+
+  [Fact]
+  public void OneUlpChangeUpdatesOnlyEligibleFiniteValues() {
+    double[] wide = Enumerable.Repeat(1.0, 18).ToArray();
+    wide[3] = 0.0;
+    wide[10] = double.NaN;
+    wide[17] = double.NegativeInfinity;
+    float[] narrow = Enumerable.Repeat(1.0f, 18).ToArray();
+    narrow[3] = 0.0f;
+    narrow[10] = float.MaxValue;
+    narrow[17] = float.PositiveInfinity;
+    Bundle input = new Bundle()
+        .Add("wide", wide, 3, 6)
+        .Add("narrow", narrow, 3, 6)
+        .Add("scalar", 2.0)
+        .Add("ids", new[] { 1, 2, 3, 4 }, 2, 2)
+        .Add("label", "unchanged");
+
+    Bundle changed = InputMutations.OneUlpChange(input);
+
+    Assert.Equal(Math.BitIncrement(0.0), changed.GetDoubles("wide")[3]);
+    Assert.True(double.IsNaN(changed.GetDoubles("wide")[10]));
+    Assert.Equal(double.NegativeInfinity, changed.GetDoubles("wide")[17]);
+    Assert.Equal(MathF.BitIncrement(0.0f), changed.GetFloats("narrow")[3]);
+    Assert.Equal(MathF.BitDecrement(float.MaxValue), changed.GetFloats("narrow")[10]);
+    Assert.Equal(float.PositiveInfinity, changed.GetFloats("narrow")[17]);
+    Assert.Equal(2.0, changed.GetDouble("scalar"));
+    Assert.Equal(new[] { 1, 2, 3, 4 }, changed.GetInts("ids"));
+    Assert.Equal("unchanged", changed.GetString("label"));
+    Assert.Equal(0.0, input.GetDoubles("wide")[3]);
+    Assert.Equal(0.0f, input.GetFloats("narrow")[3]);
   }
 
   [Fact]

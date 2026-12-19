@@ -480,6 +480,186 @@ public class GenericChecksTests {
     Assert.Empty(active);
   }
 
+  [Fact]
+  public void SmallInputChangesPassForAStableFunctionAndTraceTheCall() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "stable", input, new Bundle().Add("result", 4.0));
+    string tracePath = Path.Combine(folder.Path, "trace.txt");
+    int functionCalls = 0;
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      functionCalls++;
+      double changed = Bundle.Parse(bytes).GetDoubles("values")[3];
+      Assert.Equal(Math.BitIncrement(4.0), changed);
+      return Ok(new Bundle().Add("result", changed));
+    });
+
+    IReadOnlyList<string> failures = GenericChecks.SmallInputChangesGiveSmallOutputChanges(
+        folder.Path, native, tracePath);
+
+    Assert.Empty(failures);
+    Assert.Equal(1, functionCalls);
+    string trace = File.ReadAllText(tracePath);
+    Assert.Contains("SmallInputChangesGiveSmallOutputChanges", trace, StringComparison.Ordinal);
+    Assert.Contains("example.test/stable.gspb", trace, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void SmallInputChangesReportTheFirstValueAndLargestDifference() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "jump", input, new Bundle().Add("result", 0.0));
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      return Ok(new Bundle().Add("result", 10.0));
+    });
+
+    IReadOnlyList<string> failures = GenericChecks.SmallInputChangesGiveSmallOutputChanges(
+        folder.Path, native);
+
+    Assert.Contains(failures, line =>
+        line.Contains("function example.test", StringComparison.Ordinal) &&
+        line.Contains("example.test/jump.gspb", StringComparison.Ordinal) &&
+        line.Contains("array \"result\"", StringComparison.Ordinal) &&
+        line.Contains("row 0, column 0", StringComparison.Ordinal) &&
+        line.Contains("largest difference 10", StringComparison.Ordinal) &&
+        line.Contains("stable: false", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void SmallInputChangesDoNotCompareLooseOutputs() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CaseFile.ForSuccess("example.test", input,
+        new Bundle().Add("result", 1.0).Add("random", new[] { 1, 2 }, 1, 2),
+        loose: new[] { "random" })
+        .Write(GspCase.CasePath(folder.Path, "example.test", "loose"));
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      return Ok(new Bundle().Add("result", 1.0).Add("random", new[] { 9, 8, 7 }, 3, 1));
+    });
+
+    Assert.Empty(GenericChecks.SmallInputChangesGiveSmallOutputChanges(folder.Path, native));
+  }
+
+  [Theory]
+  [InlineData(5e-324, true)]  // a denormal number in place of zero: a small change
+  [InlineData(1e-6, false)]   // larger than the atol of 1e-9 for an array without scale
+  public void SmallInputChangesUseTheScaleOneForAnArrayOfZeros(double changedValue, bool passes) {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CaseFile.ForSuccess("example.test", input,
+        new Bundle().Add("result", new double[] { 0.0, -0.0, 0.0 }))
+        .Write(GspCase.CasePath(folder.Path, "example.test", "zeros"));
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      return Ok(new Bundle().Add("result", new double[] { changedValue, 0.0, -changedValue }));
+    });
+
+    IReadOnlyList<string> failures =
+        GenericChecks.SmallInputChangesGiveSmallOutputChanges(folder.Path, native);
+    Assert.Equal(passes, failures.Count == 0);
+  }
+
+  [Fact]
+  public void SmallInputChangesSkipCasesMarkedUnstable() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CaseFile.ForSuccess("example.test", input, new Bundle().Add("result", 4.0), stable: false)
+        .Write(GspCase.CasePath(folder.Path, "example.test", "unstable"));
+    int functionCalls = 0;
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      functionCalls++;
+      return Ok(new Bundle().Add("result", 4.0));
+    });
+
+    Assert.Empty(GenericChecks.SmallInputChangesGiveSmallOutputChanges(folder.Path, native));
+    Assert.Equal(0, functionCalls);
+  }
+
+  [Fact]
+  public void SmallInputChangesMoveAValueDownAtItsDeclaredMaximum() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 10, 5, 6, 7, 8 }, 2, 4);
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "maximum", input, new Bundle().Add("result", 1.0));
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription(maximum: 10));
+      }
+      double changed = Bundle.Parse(bytes).GetDoubles("values")[3];
+      Assert.Equal(Math.BitDecrement(10.0), changed);
+      return Ok(new Bundle().Add("result", 1.0));
+    });
+
+    Assert.Empty(GenericChecks.SmallInputChangesGiveSmallOutputChanges(folder.Path, native));
+  }
+
+  [Fact]
+  public void SmallInputChangesRequireTheRecordedWarnings() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    Bundle recorded = Bundle.Parse(
+        new Bundle().Add("result", 1.0).Add("__warnings", "recorded warning").ToBytes());
+    CoreTestSupport.WriteSuccessCase(folder.Path, "example.test", "warning", input, recorded);
+    NativeAccess native = WithDescription((function, bytes) => {
+      if (function == "gsp.describe") {
+        return Ok(RangeDescription());
+      }
+      Bundle changed = Bundle.Parse(
+          new Bundle().Add("result", 1.0).Add("__warnings", "changed warning").ToBytes());
+      return Ok(changed);
+    });
+
+    IReadOnlyList<string> failures = GenericChecks.SmallInputChangesGiveSmallOutputChanges(
+        folder.Path, native);
+
+    Assert.Contains(failures, line => line.Contains("array \"__warnings\"", StringComparison.Ordinal) &&
+                                      line.Contains("recorded warning", StringComparison.Ordinal) &&
+                                      line.Contains("changed warning", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void SmallInputChangesRequireStatusZero() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle().Add("values", new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 2, 4);
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "error", input, new Bundle().Add("result", 1.0));
+    NativeAccess native = WithDescription((function, _) =>
+        function == "gsp.describe" ? Ok(RangeDescription()) : Error(1, "function failed"));
+
+    IReadOnlyList<string> failures = GenericChecks.SmallInputChangesGiveSmallOutputChanges(
+        folder.Path, native);
+
+    Assert.Contains(failures, line => line.Contains("function example.test", StringComparison.Ordinal) &&
+                                      line.Contains("expected status 0", StringComparison.Ordinal) &&
+                                      line.Contains("function failed", StringComparison.Ordinal));
+  }
+
+  private static NativeAccess WithDescription(
+      Func<string, byte[], (int Status, byte[] Output)> call) =>
+      new NativeAccess(call, () => new[] { "gsp.describe", "example.test" });
+
+  private static Bundle RangeDescription(double maximum = 100) => new Bundle().Add("json",
+      "{\"functions\":[{\"name\":\"example.test\",\"inputs\":[{" +
+      "\"name\":\"values\",\"kind\":\"array\",\"dtype\":\"f64\",\"optional\":false," +
+      "\"range\":{\"min\":0,\"max\":" + maximum.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+      ",\"min_exclusive\":false}}]}]}");
+
   private static NativeAccess Access(
       Func<string, byte[], (int Status, byte[] Output)> call, params string[] functions) =>
       new NativeAccess(call, () => functions);
