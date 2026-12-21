@@ -73,6 +73,25 @@ repository and then run `gsp.py update`.
     Release builds. Put each precondition that the declaration can express in
     the declaration. Check the other preconditions in the function before the
     call.
+12. If an output has one row for each input vertex, face, edge or query point,
+    declare `.rows_of()`. If its layout prevents this declaration, change the
+    layout. For triangle corner normals, use `corner0`, `corner1` and
+    `corner2`, each with `.rows_of("F")`. If a function needs triangles,
+    declare `.triangles()`. The generated C# method splits each quad, so face
+    outputs have one row for each triangle that the function receives.
+13. Add `.any_value()` to an input only if NaN or infinity has meaning for the
+    function, such as a missing scalar. Do not add it to a mesh or to points to
+    handle invalid geometry. The core rejects non-finite values with a message
+    that names the array, row and column. Rhino gives finite coordinates.
+14. Support the coordinate magnitudes that Rhino models use, up to about
+    `1e15`. Translate and scale coordinates to keep precision, for example for
+    a mesh far from the origin. Do not add arithmetic only for larger values.
+    If a computed value is not finite, set it to NaN or infinity and add a
+    warning.
+15. Set `stable: false` only for a test of an exact degeneracy or a deliberate
+    floating-point range limit. For example, test coordinates near the largest
+    double only when a one-ULP change decides whether a result overflows. Give
+    the reason in a comment beside the call.
 
 ### Parameters
 
@@ -104,13 +123,17 @@ Properties that you add to a declaration:
 | `.cols(3)`, `.cols(3, 4)` | The permitted column counts. |
 | `.rows(4)`, `.shape(4, 4)` | An exact row count, or an exact shape. |
 | `.rows_of("V")` | An array has one row for each row of `V`. A list of integer lists has one list for each row of `V`. |
-| `.index_of("V")` | Each value is a row index of `V`. For a list of integer lists, this applies to each list value. |
+| `.index_of("V")` | Each value is a row index of `V`, or the declared `.or_none(value)` sentinel. For a list of integer lists, this applies to each list value. |
+| `.or_none(value)` | With `.index_of()`, the negative integer value that means no index. It must fit the array dtype. |
 | `.range(min, max)` | Each value is within the inclusive minimum and maximum. |
 | `.greater_than(min)` | Each floating-point value is greater than the minimum. |
 | `.optional()` | The parameter can be absent. Test it with the name of an array: `in.has("label")`, `in.has("groups.values")` for a list of integer lists, `in.has("V")` for a mesh. |
 | `.any_value()` | For floating-point values, NaN and infinity are permitted. A range still checks each finite value. For an `i32` or `i64` input scalar, every value of the dtype is valid. Do not combine it with `.range()`. |
 | `.triangles()` | For a mesh: `F` must have 3 columns. |
 | `.quads()` | For a mesh: `F` must have 4 columns. A triangle row `(a, b, c, c)` is valid. Do not combine it with `.triangles()`. |
+
+An index output that needs a no-index value uses `i32` or `i64`, `.index_of()`
+and `.or_none(-1)`. Do not use `f64` and NaN for an index output.
 
 ### Value ranges
 
@@ -307,11 +330,11 @@ index 3 in each multi-row `f64` or `f32` input array by one ULP. It compares
 the result with the recorded output and requires the warnings to match. A
 failure on a normal input is a numerical defect. Correct the function.
 
-Use `GspCase.Call(..., stable: false)` only when a case tests an exact
-degeneracy on purpose, such as a face with zero area. Add a comment beside
-the call that says why the case is unstable. The other generic tests still
-use the case. A normal input that fails this check needs a function fix, not
-the opt-out.
+Use `GspCase.Call(..., stable: false)` only to test an exact degeneracy or
+a value at a deliberate floating-point range limit. Add a comment beside the
+call that says why the case is unstable. The other generic tests still use the
+case. A normal input that fails this check needs a function fix, not the
+opt-out.
 
 In the igMesh trial, `igmesh.planarize_quads` moved vertices by a large amount
 after a one-ULP input change, and it gave different results on Windows and

@@ -505,11 +505,15 @@ std::string param_json(const Param& param) {
   }
   std::string rows_of = "null";
   std::string index_of = "null";
+  std::string index_none = "null";
   if (param.rows_reference != nullptr) {
     rows_of = json_string(view_of(param.rows_reference));
   }
   if (param.index_reference != nullptr) {
     index_of = json_string(view_of(param.index_reference));
+  }
+  if (param.index_none.has_value()) {
+    index_none = range_bound_json(*param.index_none);
   }
   bool finite = param.finite;
   if (param.kind == ParamKind::String || param.kind == ParamKind::Ragged) {
@@ -529,6 +533,7 @@ std::string param_json(const Param& param) {
          json_string(kind_name(param.kind)) + ",\"dtype\":" + dtype +
          ",\"cols\":" + columns_json(param) + ",\"rows\":" + rows +
          ",\"rows_of\":" + rows_of + ",\"index_of\":" + index_of +
+         ",\"index_none\":" + index_none +
          ",\"optional\":" + (param.is_optional ? "true" : "false") +
          ",\"finite\":" + (finite ? "true" : "false") +
          ",\"any_value\":" + (param.finite_modifier_requested ? "true" : "false") +
@@ -617,6 +622,12 @@ Param Param::index_of(const char* array_name) const {
   Param result = *this;
   result.index_reference = array_name;
   result.index_reference_requested = true;
+  return result;
+}
+
+Param Param::or_none_bounds(RangeBound value) const {
+  Param result = *this;
+  result.index_none = std::move(value);
   return result;
 }
 
@@ -860,6 +871,27 @@ std::vector<std::string> compile_signature(std::string_view function,
       if (param.index_reference_requested && param.kind == ParamKind::Ragged &&
           param.dtype != DType::I32) {
         faults.push_back(declaration_fault(function, "index_of requires integer lists"));
+      }
+      if (param.index_none.has_value() && !param.index_reference_requested) {
+        faults.push_back(declaration_fault(function, "or_none requires index_of"));
+      }
+      const bool index_value_kind =
+          (array || param.kind == ParamKind::Ragged) &&
+          (param.dtype == DType::I32 || param.dtype == DType::I64);
+      if (param.index_none.has_value() && !index_value_kind) {
+        faults.push_back(declaration_fault(function, "or_none requires i32 or i64 indices"));
+      }
+      const int64_t* signed_none = param.index_none.has_value()
+                                       ? std::get_if<int64_t>(&*param.index_none)
+                                       : nullptr;
+      if (param.index_none.has_value() &&
+          (signed_none == nullptr || *signed_none >= 0)) {
+        faults.push_back(declaration_fault(function, "or_none value must be negative"));
+      }
+      if (param.index_none.has_value() && (array || param.kind == ParamKind::Ragged) &&
+          param.dtype == DType::I32 && signed_none != nullptr &&
+          *signed_none < std::numeric_limits<int32_t>::min()) {
+        faults.push_back(declaration_fault(function, "or_none value must fit the i32 dtype range"));
       }
       if (array && param.columns_requested) {
         if (param.column_counts.empty()) {

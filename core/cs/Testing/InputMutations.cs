@@ -13,11 +13,10 @@ internal readonly record struct InputMutation(
   public byte[] ToBytes() => Input is null ? Array.Empty<byte>() : Input.ToBytes();
 }
 
-// One numeric range from the input part of gsp.describe.
-internal readonly record struct InputValueRange(
+internal readonly record struct InputValuePolicy(
     DType DType, bool Optional, bool Scalar, bool MinimumExclusive,
     long? MinimumInteger, long? MaximumInteger,
-    double? MinimumFloat, double? MaximumFloat);
+    double? MinimumFloat, double? MaximumFloat, long? IndexNone = null);
 
 internal static class InputMutations {
   public const string NoInputBundle = "no input bundle";
@@ -25,14 +24,14 @@ internal static class InputMutations {
   // Returns one copy of the input. In each multi-row f64 or f32 array, every seventh value
   // from index 3 moves by one ULP. Other values and arrays keep their value and order.
   public static Bundle OneUlpChange(
-      Bundle input, IReadOnlyDictionary<string, InputValueRange>? ranges = null) {
+      Bundle input, IReadOnlyDictionary<string, InputValuePolicy>? policies = null) {
     ArgumentNullException.ThrowIfNull(input);
     var changed = new Bundle();
     foreach (BundleEntry entry in input.Entries) {
       Array data = (Array)entry.Data.Clone();
       if (entry.Rows > 1) {
-        InputValueRange? range = null;
-        if (ranges is not null && ranges.TryGetValue(entry.Name, out InputValueRange found)) {
+        InputValuePolicy? range = null;
+        if (policies is not null && policies.TryGetValue(entry.Name, out InputValuePolicy found)) {
           if (found.DType != entry.DType) {
             throw new InvalidOperationException(
                 $"The declared range for array {CaseText.Quote(entry.Name)} has the type " +
@@ -56,25 +55,25 @@ internal static class InputMutations {
   // and its order is fixed. Each change replaces one entry. The other entries stay as they
   // are, in the same order. A change never writes to an array of the input bundle.
   public static IReadOnlyList<InputMutation> For(
-      Bundle input, IReadOnlyDictionary<string, InputValueRange>? ranges = null) {
+      Bundle input, IReadOnlyDictionary<string, InputValuePolicy>? policies = null) {
     ArgumentNullException.ThrowIfNull(input);
     var entries = new List<BundleEntry>(input.Entries);
     var mutations = new List<InputMutation> { new(NoInputBundle, null) };
     for (int index = 0; index < entries.Count; index++) {
-      AddEntryMutations(mutations, entries, index, ranges);
+      AddEntryMutations(mutations, entries, index, policies);
     }
-    AddMissingOptionalScalars(mutations, input, entries, ranges);
+    AddMissingOptionalScalars(mutations, input, entries, policies);
     return mutations;
   }
 
   private static void AddMissingOptionalScalars(
       List<InputMutation> mutations, Bundle input, List<BundleEntry> entries,
-      IReadOnlyDictionary<string, InputValueRange>? ranges) {
-    if (ranges is null) {
+      IReadOnlyDictionary<string, InputValuePolicy>? policies) {
+    if (policies is null) {
       return;
     }
-    foreach (KeyValuePair<string, InputValueRange> item in ranges) {
-      InputValueRange range = item.Value;
+    foreach (KeyValuePair<string, InputValuePolicy> item in policies) {
+      InputValuePolicy range = item.Value;
       if (input.Has(item.Key) || !range.Optional || !range.Scalar) {
         continue;
       }
@@ -99,7 +98,7 @@ internal static class InputMutations {
     }
   }
 
-  private static void ChangeDoubles(double[] values, InputValueRange? range) {
+  private static void ChangeDoubles(double[] values, InputValuePolicy? range) {
     for (long index = 3; index < values.Length; index += 7) {
       double original = values[(int)index];
       if (!double.IsFinite(original)) {
@@ -116,7 +115,7 @@ internal static class InputMutations {
     }
   }
 
-  private static void ChangeFloats(float[] values, InputValueRange? range) {
+  private static void ChangeFloats(float[] values, InputValuePolicy? range) {
     for (long index = 3; index < values.Length; index += 7) {
       float original = values[(int)index];
       if (!float.IsFinite(original)) {
@@ -133,7 +132,7 @@ internal static class InputMutations {
     }
   }
 
-  private static bool IsFiniteAndInRange(double value, InputValueRange? range) {
+  private static bool IsFiniteAndInRange(double value, InputValuePolicy? range) {
     if (!double.IsFinite(value)) {
       return false;
     }
@@ -149,7 +148,7 @@ internal static class InputMutations {
 
   private static void AddEntryMutations(
       List<InputMutation> mutations, List<BundleEntry> entries, int index,
-      IReadOnlyDictionary<string, InputValueRange>? ranges) {
+      IReadOnlyDictionary<string, InputValuePolicy>? policies) {
     BundleEntry entry = entries[index];
     string typeName = Bundle.DTypeName(entry.DType);
     int length = entry.Data.Length;
@@ -170,12 +169,19 @@ internal static class InputMutations {
           CaseText.Quote(entry.Name) + ": " + description, bundle, mustBeBadInput));
     }
 
-    // Adds one change of the values. The change gets a copy of the array.
-    void AddValues<T>(string description, Action<T[]> change) {
+    InputValuePolicy? policy = null;
+    if (policies is not null && policies.TryGetValue(entry.Name, out InputValuePolicy found)) {
+      policy = found;
+    }
+
+    void AddValues<T>(string description, Action<T[]> change, bool mustBeBadInput = false) {
       var copy = (T[])entry.Data.Clone();
       change(copy);
-      Add(description, entry.DType, copy, entry.Rows);
+      Add(description, entry.DType, copy, entry.Rows, mustBeBadInput);
     }
+
+    int invalidI32Index = policy is { IndexNone: long none } && none == -1 ? -2 : -1;
+    bool hasIndexNone = policy?.IndexNone is not null;
 
     Add("the entry is removed", entry.DType, null, 0);
     Add("the array has 0 rows", entry.DType, Bundle.CreateArray(entry.DType, 0), 0);
@@ -192,11 +198,14 @@ internal static class InputMutations {
         otherType, Bundle.CreateArray(otherType, length), entry.Rows);
 
     if (entry.DType == DType.I32 && length > 1) {
-      AddValues<int>("all values are -1", v => Array.Fill(v, -1));
+      AddValues<int>($"all values are {invalidI32Index}",
+                     v => Array.Fill(v, invalidI32Index), hasIndexNone);
       AddValues<int>("all values are 2147483647", v => Array.Fill(v, int.MaxValue));
-      AddValues<int>("the first value is -1", v => v[0] = -1);
+      AddValues<int>($"the first value is {invalidI32Index}",
+                     v => v[0] = invalidI32Index, hasIndexNone);
       AddValues<int>("the first value is 2147483647", v => v[0] = int.MaxValue);
-      AddValues<int>("the last value is -1", v => v[^1] = -1);
+      AddValues<int>($"the last value is {invalidI32Index}",
+                     v => v[^1] = invalidI32Index, hasIndexNone);
       AddValues<int>("the last value is 2147483647", v => v[^1] = int.MaxValue);
       AddValues<int>("each value is 1 larger", v => {
         for (int i = 0; i < v.Length; i++) {
@@ -205,9 +214,15 @@ internal static class InputMutations {
       });
     } else if (entry.DType == DType.I32 && length == 1) {
       // A scalar can be a size. The value 2147483647 can cause a very large allocation.
-      AddValues<int>("the value is -1", v => v[0] = -1);
+      AddValues<int>($"the value is {invalidI32Index}",
+                     v => v[0] = invalidI32Index, hasIndexNone);
       AddValues<int>("the value is 0", v => v[0] = 0);
       AddValues<int>("the value is 1 larger", v => v[0] = unchecked(v[0] + 1));
+    } else if (entry.DType == DType.I64 && length > 0 &&
+               policy is { IndexNone: long indexNone }) {
+      long invalidIndex = indexNone == -1 ? -2 : -1;
+      AddValues<long>($"the first value is {invalidIndex} in place of none {indexNone}",
+                      v => v[0] = invalidIndex, mustBeBadInput: true);
     } else if (entry.DType == DType.F64 && length >= 1) {
       AddValues<double>("all values are NaN", v => Array.Fill(v, double.NaN));
       AddValues<double>("all values are +Infinity", v => Array.Fill(v, double.PositiveInfinity));
@@ -220,15 +235,14 @@ internal static class InputMutations {
       AddValues<float>("the first value is NaN", v => v[0] = float.NaN);
     }
 
-    if (length > 0 && ranges is not null && ranges.TryGetValue(entry.Name, out InputValueRange range) &&
-        entry.DType == range.DType) {
-      AddRangeMutations(mutations, entry, Add, range);
+    if (length > 0 && policy is { } valuePolicy && entry.DType == valuePolicy.DType) {
+      AddRangeMutations(mutations, entry, Add, valuePolicy);
     }
   }
 
   private static void AddRangeMutations(
       List<InputMutation> mutations, BundleEntry entry,
-      Action<string, DType, Array?, ulong, bool> add, InputValueRange range) {
+      Action<string, DType, Array?, ulong, bool> add, InputValuePolicy range) {
     switch (entry.DType) {
       case DType.I32: {
           int[] values = (int[])entry.Data;

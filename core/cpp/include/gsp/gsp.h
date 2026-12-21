@@ -105,6 +105,7 @@ struct Param {
   std::optional<RangeBound> range_max;
   const char* rows_reference = nullptr;
   const char* index_reference = nullptr;
+  std::optional<RangeBound> index_none;
   bool is_optional = false;
   bool finite = false;
   bool columns_requested = false;
@@ -135,6 +136,13 @@ struct Param {
   Param greater_than(double minimum) const;
   Param rows_of(const char* array_name) const;
   Param index_of(const char* array_name) const;
+  template <class Value,
+            std::enable_if_t<std::is_integral_v<Value> &&
+                                 (sizeof(Value) <= sizeof(uint64_t)),
+                             int> = 0>
+  Param or_none(Value value) const {
+    return or_none_bounds(make_range_bound(value));
+  }
   Param optional() const;
   Param any_value() const;
   Param triangles() const;
@@ -142,6 +150,7 @@ struct Param {
 
  private:
   Param range_bounds(RangeBound minimum, RangeBound maximum) const;
+  Param or_none_bounds(RangeBound value) const;
 
   template <class T>
   static RangeBound make_range_bound(T value) {

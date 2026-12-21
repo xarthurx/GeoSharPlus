@@ -110,6 +110,28 @@ FAULT_CASE(quads_then_triangles, "triangles and quads properties cannot be combi
            gsp::input_mesh().quads().triangles())
 FAULT_CASE(index_of_on_floats, "index_of requires an i32 or i64 array",
            gsp::input_points("V"), gsp::input("I", gsp::f64).index_of("V"))
+FAULT_CASE(or_none_without_index_of, "or_none requires index_of",
+           gsp::input("I", gsp::i32).or_none(-1))
+FAULT_CASE(or_none_on_floats, "or_none requires i32 or i64 indices",
+           gsp::input_points("V"),
+           gsp::input("I", gsp::f64).index_of("V").or_none(-1))
+FAULT_CASE(or_none_nonnegative, "or_none value must be negative",
+           gsp::input_points("V"),
+           gsp::input("I", gsp::i32).index_of("V").or_none(0u))
+FAULT_CASE(or_none_i32_value_out_of_range, "or_none value must fit the i32 dtype range",
+           gsp::input_points("V"),
+           gsp::input("I", gsp::i32).index_of("V").or_none(
+               std::numeric_limits<int64_t>::min()))
+FAULT_CASE(or_none_ragged_value_out_of_range,
+           "or_none value must fit the i32 dtype range",
+           gsp::input_points("V"),
+           gsp::input_ragged("groups").index_of("V").or_none(
+               std::numeric_limits<int64_t>::min()))
+FAULT_CASE(or_none_unsigned_value_above_int64,
+           "or_none value must be negative",
+           gsp::input_points("V"),
+           gsp::input("I", gsp::i64).index_of("V").or_none(
+               std::numeric_limits<uint64_t>::max()))
 FAULT_CASE(fractional_integer_range,
            "integer range bounds must use integer values within the dtype range",
            gsp::input_scalar("count", gsp::i32).range(0.5, 10.0))
@@ -179,7 +201,7 @@ FAULT_CASE(output_index_of_an_optional_array, "index_of target is optional",
            gsp::output("I", gsp::i32).index_of("V"), gsp::output_points("V").optional())
 
 TEST_CASE("signature_fault.each_declaration_fault_is_a_registry_fault") {
-  CHECK_EQ(fault_cases().size(), size_t{47});
+  CHECK_EQ(fault_cases().size(), size_t{53});
 
   // Each call fails, also a call of a built-in function.
   const support::Result result = support::call("gsp.list");

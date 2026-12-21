@@ -331,8 +331,8 @@ public class TestingLibraryTests {
   [Fact]
   public void InputMutationsProbeBelowAnExclusiveFloatingMinimum() {
     Bundle input = new Bundle().Add("positive", 1.0);
-    var ranges = new Dictionary<string, InputValueRange>(StringComparer.Ordinal) {
-      ["positive"] = new InputValueRange(
+    var ranges = new Dictionary<string, InputValuePolicy>(StringComparer.Ordinal) {
+      ["positive"] = new InputValuePolicy(
           DType.F64, false, true, true, null, null, 0.0, null)
     };
 
@@ -348,11 +348,11 @@ public class TestingLibraryTests {
     Bundle input = new Bundle()
         .Add("wide", new[] { -double.MaxValue, double.MaxValue })
         .Add("narrow", new[] { -float.MaxValue, float.MaxValue });
-    var ranges = new Dictionary<string, InputValueRange>(StringComparer.Ordinal) {
-      ["wide"] = new InputValueRange(
+    var ranges = new Dictionary<string, InputValuePolicy>(StringComparer.Ordinal) {
+      ["wide"] = new InputValuePolicy(
           DType.F64, false, false, false, null, null,
           -double.MaxValue, double.MaxValue),
-      ["narrow"] = new InputValueRange(
+      ["narrow"] = new InputValuePolicy(
           DType.F32, false, false, false, null, null,
           -(double)float.MaxValue, (double)float.MaxValue)
     };

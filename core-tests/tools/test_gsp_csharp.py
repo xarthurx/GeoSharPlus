@@ -18,6 +18,9 @@ def parameter(
     rows: int | None = None,
     optional: bool = False,
     geometry: str | None = None,
+    rows_of: str | None = None,
+    index_of: str | None = None,
+    index_none: int | None = None,
 ) -> dict[str, object]:
     return {
         "name": name,
@@ -25,8 +28,9 @@ def parameter(
         "dtype": dtype,
         "cols": [1] if cols is None else cols,
         "rows": rows,
-        "rows_of": None,
-        "index_of": None,
+        "rows_of": rows_of,
+        "index_of": index_of,
+        "index_none": index_none,
         "optional": optional,
         "finite": True,
         "any_value": False,
@@ -54,6 +58,15 @@ class NativeApiTypeTests(unittest.TestCase):
         )
 
         self.assertIn('bundle.AddMesh(meshMesh, "mesh", MeshFaces.Quads);', text)
+
+    def test_index_none_is_documented_without_changing_the_csharp_array_type(self) -> None:
+        indices = parameter(
+            "indices", "array", "i32", cols=[1], index_of="F", index_none=-1
+        )
+        text = source(function("example.indices", inputs=[indices]))
+
+        self.assertIn("index_of=F or -1", text)
+        self.assertIn("int[] indices", text)
 
     def test_input_type_mapping_and_bundle_calls(self) -> None:
         text = source(

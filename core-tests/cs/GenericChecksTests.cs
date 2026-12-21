@@ -397,6 +397,55 @@ public class GenericChecksTests {
   }
 
   [Fact]
+  public void BadInputUsesAnIndexValueOtherThanTheDeclaredNoneForRaggedValues() {
+    using var folder = new TemporaryFolder();
+    Bundle input = new Bundle()
+        .Add("groups.values", new[] { 0, -1 }, 2, 1)
+        .Add("groups.offsets", new[] { 0, 1, 2 }, 3, 1);
+    CoreTestSupport.WriteSuccessCase(
+        folder.Path, "example.test", "indices", input, new Bundle());
+    const string description = "{\"functions\":[{\"name\":\"example.test\",\"inputs\":[{" +
+        "\"name\":\"groups\",\"kind\":\"ragged\",\"dtype\":\"i32\"," +
+        "\"optional\":false,\"index_of\":\"V\",\"index_none\":-1}]}]}";
+    string tracePath = Path.Combine(folder.Path, "trace.txt");
+    bool sentInvalidIndex = false;
+
+    NativeAccess Native(bool rejectsInvalidIndex) => new NativeAccess(
+        (function, bytes) => {
+          if (function == "gsp.describe") {
+            return Ok(new Bundle().Add("json", description));
+          }
+          if (bytes.Length == 0) {
+            return Error(3, "bad input");
+          }
+          try {
+            Bundle changed = Bundle.Parse(bytes);
+            if (changed.Has("groups.values") &&
+                changed.GetInts("groups.values").Contains(-2)) {
+              sentInvalidIndex = true;
+              return rejectsInvalidIndex ? Error(3, "bad index") : Ok(new Bundle());
+            }
+          } catch (GspException) {
+            return Error(3, "bad input");
+          }
+          return Error(3, "bad input");
+        },
+        () => new[] { "gsp.describe", "example.test" });
+
+    IReadOnlyList<string> initialFailures = GenericChecks.BadInputDoesNotCrash(
+        folder.Path, Native(rejectsInvalidIndex: true), TimeSpan.FromSeconds(1), tracePath);
+    Assert.True(initialFailures.Count == 0, string.Join(Environment.NewLine, initialFailures));
+    Assert.True(sentInvalidIndex);
+
+    sentInvalidIndex = false;
+    IReadOnlyList<string> failures = GenericChecks.BadInputDoesNotCrash(
+        folder.Path, Native(rejectsInvalidIndex: false), TimeSpan.FromSeconds(1), tracePath);
+    Assert.True(sentInvalidIndex);
+    Assert.Contains(failures, line => line.Contains("expected status 3 (BadInput)", StringComparison.Ordinal) &&
+                                      line.Contains("groups.values", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public void ThreadsReportAFailedReferenceCallWithoutStartingWorkers() {
     using var folder = new TemporaryFolder();
     CoreTestSupport.WriteSuccessCase(

@@ -41,6 +41,7 @@ DESCRIPTION = {
                     "rows": None,
                     "rows_of": "V",
                     "index_of": "V",
+                    "index_none": -1,
                     "optional": False,
                     "finite": False,
                     "any_value": False,
@@ -95,6 +96,7 @@ DESCRIPTION = {
                     "rows": None,
                     "rows_of": "V",
                     "index_of": "V",
+                    "index_none": -1,
                     "optional": False,
                     "finite": False,
                     "any_value": False,
@@ -166,11 +168,11 @@ EXPECTED = """\
 | Direction | Arrays | Kind | Dtype | Shape | Properties |
 |---|---|---|---|---|---|
 | input | values | array | f64 | 4 × 2 or 3 | optional, rows=4, range=[0, 100], any_value |
-| input | parts.values, parts.offsets | ragged | i32 | values: any × 1; offsets: rows of V + 1 × 1 | rows_of=V, index_of=V |
+| input | parts.values, parts.offsets | ragged | i32 | values: any × 1; offsets: rows of V + 1 × 1 | rows_of=V, index_of=V or -1 |
 | input | V, F | mesh | V: f64; F: i32 | V: any × 3; F: any × 3 or 4 | finite |
 | input | seed | scalar | i64 | 1 × 1 | any value |
 | output | label | string | u8 | any × 1 | none |
-| output | indices | array | i32 | rows of V × 1 | rows_of=V, index_of=V |
+| output | indices | array | i32 | rows of V × 1 | rows_of=V, index_of=V or -1 |
 | output | two\\nwords | array | i32 | any × 1 | none |
 | output | two words | array | i32 | any × 1 | none |
 """

@@ -290,10 +290,6 @@ bool check_range(const T* data,
   return true;
 }
 
-// The four scans below read each value of an array one time. Their loops have no branch,
-// so the compiler can use vector instructions. A scan only says if the array is correct.
-// If it is not, a second loop finds the first value that is wrong.
-
 // Returns true if each value is finite. The exponent bits of NaN and of an infinity are
 // all 1.
 bool all_finite(const double* data, size_t count) {
@@ -314,22 +310,40 @@ bool all_finite(const float* data, size_t count) {
   return bad == 0;
 }
 
-// Returns true if each value v is a row index: 0 <= v < rows. A negative value is a large
-// value without its sign, so one comparison is sufficient.
-bool all_row_indices(const int32_t* data, size_t count, uint64_t rows) {
+bool all_row_indices(const int32_t* data,
+                     size_t count,
+                     uint64_t rows,
+                     std::optional<int64_t> index_none) {
   const uint32_t limit = static_cast<uint32_t>(std::min<uint64_t>(rows, uint64_t{1} << 31));
   uint32_t bad = 0;
+  if (!index_none.has_value()) {
+    for (size_t i = 0; i < count; ++i) {
+      bad |= static_cast<uint32_t>(static_cast<uint32_t>(data[i]) >= limit);
+    }
+    return bad == 0;
+  }
   for (size_t i = 0; i < count; ++i) {
-    bad |= static_cast<uint32_t>(static_cast<uint32_t>(data[i]) >= limit);
+    const bool is_none = static_cast<int64_t>(data[i]) == *index_none;
+    bad |= static_cast<uint32_t>(!is_none && static_cast<uint32_t>(data[i]) >= limit);
   }
   return bad == 0;
 }
 
-bool all_row_indices(const int64_t* data, size_t count, uint64_t rows) {
+bool all_row_indices(const int64_t* data,
+                     size_t count,
+                     uint64_t rows,
+                     std::optional<int64_t> index_none) {
   const uint64_t limit = std::min<uint64_t>(rows, uint64_t{1} << 63);
   uint64_t bad = 0;
+  if (!index_none.has_value()) {
+    for (size_t i = 0; i < count; ++i) {
+      bad |= static_cast<uint64_t>(static_cast<uint64_t>(data[i]) >= limit);
+    }
+    return bad == 0;
+  }
   for (size_t i = 0; i < count; ++i) {
-    bad |= static_cast<uint64_t>(static_cast<uint64_t>(data[i]) >= limit);
+    const bool is_none = data[i] == *index_none;
+    bad |= static_cast<uint64_t>(!is_none && static_cast<uint64_t>(data[i]) >= limit);
   }
   return bad == 0;
 }
@@ -349,6 +363,12 @@ bool check_slot(const Signature& signature,
   const std::vector<Param>& params = input_side ? signature.inputs : signature.outputs;
   const ArraySlot& slot = slots[slot_index];
   const Param& param = params[slot.parameter];
+  const int64_t* signed_index_none = param.index_none.has_value()
+                                         ? std::get_if<int64_t>(&*param.index_none)
+                                         : nullptr;
+  const std::optional<int64_t> index_none =
+      signed_index_none == nullptr ? std::nullopt
+                                   : std::optional<int64_t>(*signed_index_none);
   const std::string prefix = side_name(input_side) + " " + quote_text(slot.name);
   const DType dtype = expected_dtype(param, slot.role);
   if (entry.dtype != dtype) {
@@ -423,11 +443,13 @@ bool check_slot(const Signature& signature,
     const uint64_t target_rows = target->rows;
     const size_t index_count = entry.rows * entry.cols;
     if (entry.dtype == DType::I32 &&
-        !all_row_indices(static_cast<const int32_t*>(entry.data), index_count, target_rows)) {
+        !all_row_indices(static_cast<const int32_t*>(entry.data), index_count, target_rows,
+                         index_none)) {
       const auto* data = static_cast<const int32_t*>(entry.data);
       for (size_t i = 0; i < index_count; ++i) {
         const int32_t value = data[i];
-        if (value < 0 || static_cast<uint64_t>(value) >= target_rows) {
+        if ((!index_none.has_value() || value != *index_none) &&
+            (value < 0 || static_cast<uint64_t>(value) >= target_rows)) {
           failure = prefix + " has the index " + number_text(value) + " at row " +
                     std::to_string(i / entry.cols) + ", column " + std::to_string(i % entry.cols) +
                     ", but " + quote_text(target_slot.name) + " has " +
@@ -437,11 +459,12 @@ bool check_slot(const Signature& signature,
       }
     } else if (entry.dtype == DType::I64 &&
                !all_row_indices(static_cast<const int64_t*>(entry.data), index_count,
-                                target_rows)) {
+                                target_rows, index_none)) {
       const auto* data = static_cast<const int64_t*>(entry.data);
       for (size_t i = 0; i < index_count; ++i) {
         const int64_t value = data[i];
-        if (value < 0 || static_cast<uint64_t>(value) >= target_rows) {
+        if ((!index_none.has_value() || value != *index_none) &&
+            (value < 0 || static_cast<uint64_t>(value) >= target_rows)) {
           failure = prefix + " has the index " + number_text(value) + " at row " +
                     std::to_string(i / entry.cols) + ", column " + std::to_string(i % entry.cols) +
                     ", but " + quote_text(target_slot.name) + " has " +

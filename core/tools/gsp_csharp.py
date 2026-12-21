@@ -55,6 +55,7 @@ class Parameter:
     rows: int | None
     rows_of: str | None
     index_of: str | None
+    index_none: int | None
     optional: bool
     finite: bool
     any_value: bool
@@ -100,6 +101,9 @@ def _parse_parameter(function: str, raw: object) -> Parameter:
         value = raw.get(member)
         if value is not None and not isinstance(value, str):
             _raise(function, name, f"{member} is not a string or null")
+    index_none = raw.get("index_none")
+    if index_none is not None and type(index_none) is not int:
+        _raise(function, name, "index_none is not an integer or null")
     value_range = raw.get("range")
     if value_range is not None and not isinstance(value_range, dict):
         _raise(function, name, "range is not an object or null")
@@ -124,6 +128,7 @@ def _parse_parameter(function: str, raw: object) -> Parameter:
         rows=rows,
         rows_of=raw.get("rows_of"),
         index_of=raw.get("index_of"),
+        index_none=index_none,
         optional=raw["optional"],
         finite=raw["finite"],
         any_value=raw["any_value"],
@@ -365,7 +370,10 @@ def _parameter_properties(parameter: Parameter) -> str:
     if parameter.rows_of:
         values.append(f"rows_of={parameter.rows_of}")
     if parameter.index_of:
-        values.append(f"index_of={parameter.index_of}")
+        index_text = f"index_of={parameter.index_of}"
+        if parameter.index_none is not None:
+            index_text += f" or {parameter.index_none}"
+        values.append(index_text)
     if parameter.value_range is not None:
         lower = parameter.value_range.get("min")
         upper = parameter.value_range.get("max")

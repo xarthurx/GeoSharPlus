@@ -45,6 +45,20 @@ GSP_FUNCTION("test.sig_rows_of", in, out,
 GSP_FUNCTION("test.sig_index", in, out,
              gsp::input_points("V"),
              gsp::input("I", gsp::i64).cols(1).index_of("V")) {}
+GSP_FUNCTION("test.sig_index_none_i32", in, out,
+             gsp::input_points("V"),
+             gsp::input("I", gsp::i32).cols(1).index_of("V").or_none(-2)) {}
+GSP_FUNCTION("test.sig_index_none_min_i32", in, out,
+             gsp::input_points("V"),
+             gsp::input("I", gsp::i32).cols(1).index_of("V").or_none(
+                 std::numeric_limits<int32_t>::min())) {}
+GSP_FUNCTION("test.sig_index_none_min_i64", in, out,
+             gsp::input_points("V"),
+             gsp::input("I", gsp::i64).cols(1).index_of("V").or_none(
+                 std::numeric_limits<int64_t>::min())) {}
+GSP_FUNCTION("test.sig_ragged_index_none", in, out,
+             gsp::input_points("V"),
+             gsp::input_ragged("groups").rows_of("V").index_of("V").or_none(-1)) {}
 GSP_FUNCTION("test.sig_range_count", in, out,
              gsp::input_scalar("count", gsp::i32).range(0, 10)) {}
 GSP_FUNCTION("test.sig_any_value_i32", in, out,
@@ -138,6 +152,48 @@ GSP_FUNCTION("test.out_index", in, out,
              gsp::output("I", gsp::i32).cols(1).index_of("V")) {
   const int32_t values[2] = {0, 99};
   out.add_i32("I", values, 2, 1);
+}
+GSP_FUNCTION("test.out_index_none_i32", in, out,
+             gsp::input_mesh("M").triangles(),
+             gsp::output("TT", gsp::i32).cols(3).rows_of("M.F").index_of("M.F").or_none(-1)) {
+  const int32_t values[6] = {-1, 0, 1, 1, 0, -1};
+  out.add_i32("TT", values, 2, 3);
+}
+GSP_FUNCTION("test.out_index_none_i32_bad", in, out,
+             gsp::input_mesh("M").triangles(),
+             gsp::output("TT", gsp::i32).cols(3).rows_of("M.F").index_of("M.F").or_none(-1)) {
+  const int32_t values[6] = {-1, 0, 2, 1, 0, -1};
+  out.add_i32("TT", values, 2, 3);
+}
+GSP_FUNCTION("test.out_index_none_i64", in, out,
+             gsp::input_points("V"),
+             gsp::output("I", gsp::i64).cols(1).index_of("V").or_none(
+                 std::numeric_limits<int64_t>::min())) {
+  const int64_t value = std::numeric_limits<int64_t>::min();
+  out.add_i64("I", &value, 1, 1);
+}
+GSP_FUNCTION("test.out_index_none_i64_bad", in, out,
+             gsp::input_points("V"),
+             gsp::output("I", gsp::i64).cols(1).index_of("V").or_none(
+                 std::numeric_limits<int64_t>::min())) {
+  const int64_t values[2] = {std::numeric_limits<int64_t>::min(), -1};
+  out.add_i64("I", values, 2, 1);
+}
+GSP_FUNCTION("test.out_ragged_index_none", in, out,
+             gsp::input_points("V"),
+             gsp::output_ragged("groups").rows_of("V").index_of("V").or_none(-1)) {
+  const int32_t values[3] = {0, -1, 2};
+  const int32_t offsets[4] = {0, 1, 2, 3};
+  out.add_i32("groups.values", values, 3, 1);
+  out.add_i32("groups.offsets", offsets, 4, 1);
+}
+GSP_FUNCTION("test.out_ragged_index_none_bad", in, out,
+             gsp::input_points("V"),
+             gsp::output_ragged("groups").rows_of("V").index_of("V").or_none(-1)) {
+  const int32_t values[3] = {0, -1, -2};
+  const int32_t offsets[4] = {0, 1, 2, 3};
+  out.add_i32("groups.values", values, 3, 1);
+  out.add_i32("groups.offsets", offsets, 4, 1);
 }
 GSP_FUNCTION("test.out_range", in, out,
              gsp::output_scalar("answer", gsp::i32).range(0, 10)) {
@@ -795,6 +851,110 @@ TEST_CASE("signature.param_modifiers_return_changed_values") {
   CHECK(!base.is_optional && base.finite);
   CHECK(base.optional().is_optional);
   CHECK(!base.any_value().finite);
+}
+
+TEST_CASE("signature.index_none_validates_array_indices") {
+  const double vertices[6] = {};
+  const int32_t valid_i32[3] = {0, -2, 1};
+  gsp::Writer valid;
+  valid.add_f64("V", vertices, 2, 3);
+  valid.add_i32("I", valid_i32, 3, 1);
+  CHECK_EQ(support::call("test.sig_index_none_i32", valid.to_bytes()).status, 0);
+
+  const int32_t wrong_none[3] = {0, -1, 1};
+  gsp::Writer invalid_none;
+  invalid_none.add_f64("V", vertices, 2, 3);
+  invalid_none.add_i32("I", wrong_none, 3, 1);
+  const support::Result invalid_none_result =
+      support::call("test.sig_index_none_i32", invalid_none.to_bytes());
+  CHECK_EQ(invalid_none_result.status, 3);
+  CHECK(invalid_none_result.text().find("has the index -1") != std::string::npos);
+
+  const int32_t int32_none = std::numeric_limits<int32_t>::min();
+  gsp::Writer zero_rows;
+  zero_rows.add_f64("V", nullptr, 0, 3);
+  zero_rows.add_i32("I", &int32_none, 1, 1);
+  CHECK_EQ(support::call("test.sig_index_none_min_i32", zero_rows.to_bytes()).status, 0);
+
+  const double one_vertex[3] = {};
+  const int32_t sentinel_before_invalid[2] = {int32_none, 1};
+  gsp::Writer bad_after_none;
+  bad_after_none.add_f64("V", one_vertex, 1, 3);
+  bad_after_none.add_i32("I", sentinel_before_invalid, 2, 1);
+  const support::Result bad_after_none_result =
+      support::call("test.sig_index_none_min_i32", bad_after_none.to_bytes());
+  CHECK_EQ(bad_after_none_result.status, 3);
+  CHECK(bad_after_none_result.text().find("has the index 1") != std::string::npos);
+
+  const int64_t int64_none = std::numeric_limits<int64_t>::min();
+  gsp::Writer i64_zero_rows;
+  i64_zero_rows.add_f64("V", nullptr, 0, 3);
+  i64_zero_rows.add_i64("I", &int64_none, 1, 1);
+  CHECK_EQ(support::call("test.sig_index_none_min_i64", i64_zero_rows.to_bytes()).status, 0);
+
+  const int64_t i64_sentinel_before_invalid[2] = {int64_none, 1};
+  gsp::Writer i64_bad_after_none;
+  i64_bad_after_none.add_f64("V", one_vertex, 1, 3);
+  i64_bad_after_none.add_i64("I", i64_sentinel_before_invalid, 2, 1);
+  const support::Result i64_bad_after_none_result =
+      support::call("test.sig_index_none_min_i64", i64_bad_after_none.to_bytes());
+  CHECK_EQ(i64_bad_after_none_result.status, 3);
+  CHECK(i64_bad_after_none_result.text().find("has the index 1") != std::string::npos);
+}
+
+TEST_CASE("signature.index_none_validates_ragged_input_values") {
+  const double vertices[9] = {};
+  const int32_t values[3] = {0, -1, 2};
+  const int32_t offsets[4] = {0, 1, 2, 3};
+  gsp::Writer valid;
+  valid.add_f64("V", vertices, 3, 3);
+  valid.add_i32("groups.values", values, 3, 1);
+  valid.add_i32("groups.offsets", offsets, 4, 1);
+  CHECK_EQ(support::call("test.sig_ragged_index_none", valid.to_bytes()).status, 0);
+
+  const int32_t invalid_values[3] = {0, -2, 2};
+  gsp::Writer invalid;
+  invalid.add_f64("V", vertices, 3, 3);
+  invalid.add_i32("groups.values", invalid_values, 3, 1);
+  invalid.add_i32("groups.offsets", offsets, 4, 1);
+  const support::Result result =
+      support::call("test.sig_ragged_index_none", invalid.to_bytes());
+  CHECK_EQ(result.status, 3);
+  CHECK(result.text().find("has the index -2") != std::string::npos);
+}
+
+TEST_CASE("signature.index_none_validates_array_outputs") {
+  const double vertices[9] = {};
+  const int32_t faces[6] = {0, 1, 2, 1, 2, 0};
+  gsp::Writer input;
+  input.add_f64("M.V", vertices, 3, 3);
+  input.add_i32("M.F", faces, 2, 3);
+  CHECK_EQ(support::call("test.out_index_none_i32", input.to_bytes()).status, 0);
+
+  const support::Result invalid_i32 =
+      support::call("test.out_index_none_i32_bad", input.to_bytes());
+  CHECK_EQ(invalid_i32.status, 4);
+  CHECK(invalid_i32.text().find("has the index 2") != std::string::npos);
+
+  gsp::Writer no_vertices;
+  no_vertices.add_f64("V", nullptr, 0, 3);
+  CHECK_EQ(support::call("test.out_index_none_i64", no_vertices.to_bytes()).status, 0);
+  const support::Result invalid_i64 =
+      support::call("test.out_index_none_i64_bad", no_vertices.to_bytes());
+  CHECK_EQ(invalid_i64.status, 4);
+  CHECK(invalid_i64.text().find("has the index -1") != std::string::npos);
+}
+
+TEST_CASE("signature.index_none_validates_ragged_output_values") {
+  const double vertices[9] = {};
+  gsp::Writer input;
+  input.add_f64("V", vertices, 3, 3);
+  CHECK_EQ(support::call("test.out_ragged_index_none", input.to_bytes()).status, 0);
+
+  const support::Result invalid =
+      support::call("test.out_ragged_index_none_bad", input.to_bytes());
+  CHECK_EQ(invalid.status, 4);
+  CHECK(invalid.text().find("has the index -2") != std::string::npos);
 }
 
 int main(int argc, char** argv) {

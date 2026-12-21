@@ -282,7 +282,8 @@ A parameter can have these properties.
 | optional   | each kind  | The arrays of the parameter can be absent. If the parameter has two arrays, the two are present or the two are absent. |
 | rows       | array      | The array has exactly this row count. |
 | `rows_of`  | array or ragged | An array has the row count of a second array. For a ragged parameter, the number of lists equals the row count of the second array. |
-| `index_of` | `i32` or `i64` array, or ragged | Each value `v` is a row index of a second array: `0 <= v < rows`. For ragged, this rule applies to each value in `<name>.values`. |
+| `index_of` | `i32` or `i64` array, or ragged | Each value is a row index of a second array. For ragged, this rule applies to each value in `<name>.values`. |
+| `or_none(value)` | `index_of` array or ragged | The negative integer value that means no index. It must fit the dtype. |
 | `range`    | numeric array or scalar | Each value is at least `min` and at most `max`. Both bounds are inclusive. Bound types and limits depend on the array dtype, as listed below. |
 | `greater_than` | floating-point array or scalar | Each value is larger than the minimum. This is an exclusive lower bound. It can be used with an inclusive maximum. |
 | `.triangles()` | mesh | `F` has exactly 3 columns. Do not combine this property with `.quads()`. |
@@ -311,6 +312,11 @@ name refers to an input array. For an output, the name refers to an input
 array if the function has an input array with this name. If not, it refers to
 an output array. For a ragged parameter, `rows_of` checks its list count and
 `index_of` checks each value in `<name>.values`.
+
+An `index_of` value must be a row index of the second array, or the value set
+by `.or_none(value)`. The sentinel must be negative. It applies to each array
+value or each value in `<name>.values`. Inputs with another value give
+`BAD_INPUT`. Outputs with another value give `INTERNAL_ERROR`.
 
 The core validates ranges before the function runs and after it returns. An
 input value outside its range gives `BAD_INPUT`. An output value outside its
@@ -368,6 +374,9 @@ A signature with one of these faults is a registry fault (section 2).
 - `.cols()` changes the exact column count set by `.triangles()` or `.quads()`.
 - A set of column counts has no value, has more than 4 values, or contains 0.
 - `rows_of` or `index_of` does not name a second array as specified above.
+- `.or_none(value)` is used without `index_of`, on a dtype other than `i32` or
+  `i64`, or with a nonnegative value.
+- An `i32` `.or_none(value)` sentinel is below the `i32` minimum.
 - A range is on a non-numeric parameter, has a bound that its dtype cannot
   hold, or has a minimum larger than its maximum.
 - A range bound type does not match the dtype family. Use integer bounds for
@@ -393,26 +402,31 @@ UTF-8.
       "name": "example.sample_points",
       "inputs": [
         {"name": "", "kind": "mesh", "dtype": null, "cols": [3], "rows": null,
-         "rows_of": null, "index_of": null, "optional": false, "finite": true,
+         "rows_of": null, "index_of": null, "index_none": null,
+         "optional": false, "finite": true,
          "any_value": false,
          "range": null, "geometry": null},
         {"name": "count", "kind": "scalar", "dtype": "i32", "cols": [1], "rows": 1,
-         "rows_of": null, "index_of": null, "optional": false, "finite": false,
+         "rows_of": null, "index_of": null, "index_none": null,
+         "optional": false, "finite": false,
          "any_value": false,
          "range": {"min": 0, "max": 1000000, "min_exclusive": false},
          "geometry": null},
         {"name": "seed", "kind": "scalar", "dtype": "i64", "cols": [1], "rows": 1,
-         "rows_of": null, "index_of": null, "optional": false, "finite": false,
+         "rows_of": null, "index_of": null, "index_none": null,
+         "optional": false, "finite": false,
          "any_value": true,
          "range": null, "geometry": null}
       ],
       "outputs": [
         {"name": "P", "kind": "array", "dtype": "f64", "cols": [3], "rows": null,
-         "rows_of": null, "index_of": null, "optional": false, "finite": true,
+         "rows_of": null, "index_of": null, "index_none": null,
+         "optional": false, "finite": true,
          "any_value": false,
          "range": null, "geometry": "points"},
         {"name": "face", "kind": "array", "dtype": "i32", "cols": [1], "rows": null,
-         "rows_of": "P", "index_of": "F", "optional": false, "finite": false,
+         "rows_of": "P", "index_of": "F", "index_none": -1,
+         "optional": false, "finite": false,
          "any_value": false,
          "range": null, "geometry": null}
       ]
@@ -423,7 +437,7 @@ UTF-8.
 
 - `functions` has each function that is not built in, sorted by name.
 - `inputs` and `outputs` have the parameters in declaration order.
-- Each parameter has the twelve members of the example, in this sequence.
+- Each parameter has the thirteen members of the example, in this sequence.
 
 | Member     | Value |
 |------------|-------|
@@ -434,6 +448,7 @@ UTF-8.
 | `rows`     | Integer or `null`. `1` for a scalar. |
 | `rows_of`  | String or `null`. |
 | `index_of` | String or `null`. |
+| `index_none` | Integer or `null`. The value that means no index. |
 | `optional` | Boolean. |
 | `finite`   | Boolean. `false` if the property does not apply. |
 | `any_value` | Boolean. `true` if the declaration has `.any_value()`. |

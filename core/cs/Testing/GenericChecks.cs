@@ -197,15 +197,15 @@ internal static class GenericChecks {
     var failures = new List<string>();
     IReadOnlyList<string> functions = Functions(native, trace, "<function list>",
                                                 "read registered functions");
-    Dictionary<string, Dictionary<string, InputValueRange>> ranges =
-        ReadRanges(native, functions, trace, failures);
+    Dictionary<string, Dictionary<string, InputValuePolicy>> policies =
+        ReadInputPolicies(native, functions, trace, failures);
     using var worker = new CallWorker(native);
     foreach (LoadedCase loaded in CaseFolder.Load(casesDir)) {
       if (loaded.Case is not { IsErrorCase: false } testCase) {
         continue;
       }
-      ranges.TryGetValue(testCase.Function, out Dictionary<string, InputValueRange>? functionRanges);
-      foreach (InputMutation mutation in InputMutations.For(testCase.Input, functionRanges)) {
+      policies.TryGetValue(testCase.Function, out Dictionary<string, InputValuePolicy>? functionPolicies);
+      foreach (InputMutation mutation in InputMutations.For(testCase.Input, functionPolicies)) {
         using CallTrace.CallScope? scope = trace.Start(
             testCase.Function, loaded.RelativePath, mutation.Description);
         bool returned;
@@ -258,8 +258,8 @@ internal static class GenericChecks {
     IReadOnlyList<string> functions = Functions(
         native, trace, "<function list>", "read registered functions");
     var rangeFailures = new List<string>();
-    Dictionary<string, Dictionary<string, InputValueRange>> ranges =
-        ReadRanges(native, functions, trace, rangeFailures);
+    Dictionary<string, Dictionary<string, InputValuePolicy>> policies =
+        ReadInputPolicies(native, functions, trace, rangeFailures);
     failures.AddRange(rangeFailures);
     if (rangeFailures.Count > 0) {
       return failures;
@@ -268,8 +268,8 @@ internal static class GenericChecks {
     var caches = new CacheClearer(native);
     foreach (LoadedCase loaded in stableCases) {
       CaseFile testCase = loaded.Case!;
-      ranges.TryGetValue(testCase.Function, out Dictionary<string, InputValueRange>? inputRanges);
-      Bundle changedInput = InputMutations.OneUlpChange(testCase.Input, inputRanges);
+      policies.TryGetValue(testCase.Function, out Dictionary<string, InputValuePolicy>? inputPolicies);
+      Bundle changedInput = InputMutations.OneUlpChange(testCase.Input, inputPolicies);
       caches.Clear(trace, loaded.RelativePath, "before one-ULP input change");
       NativeResult result = Call(native, testCase.Function, changedInput.ToBytes(), trace,
                                  loaded.RelativePath, "one-ULP input change");
@@ -297,18 +297,18 @@ internal static class GenericChecks {
   private static string StabilityContext(CaseFile testCase, string caseFile) =>
       $"function {testCase.Function}, case file {CaseText.Quote(caseFile)}";
 
-  private static Dictionary<string, Dictionary<string, InputValueRange>> ReadRanges(
+  private static Dictionary<string, Dictionary<string, InputValuePolicy>> ReadInputPolicies(
       NativeAccess native, IReadOnlyList<string> functions, CallTrace? trace,
       List<string> failures) {
-    var result = new Dictionary<string, Dictionary<string, InputValueRange>>(StringComparer.Ordinal);
+    var result = new Dictionary<string, Dictionary<string, InputValuePolicy>>(StringComparer.Ordinal);
     if (!functions.Contains("gsp.describe", StringComparer.Ordinal)) {
       return result;
     }
 
     NativeResult described = Call(native, "gsp.describe", new Bundle().ToBytes(), trace,
-                                  "<signature ranges>", "read declared ranges");
+                                  "<input value rules>", "read declared input value rules");
     if (described.Output is not { } output) {
-      failures.Add($"gsp.describe did not return signatures for range checks: {described.Describe()}");
+      failures.Add($"gsp.describe did not return signatures for input value checks: {described.Describe()}");
       return result;
     }
 
@@ -316,39 +316,50 @@ internal static class GenericChecks {
       using JsonDocument document = JsonDocument.Parse(output.GetString("json"));
       foreach (JsonElement function in document.RootElement.GetProperty("functions").EnumerateArray()) {
         string functionName = function.GetProperty("name").GetString() ?? "";
-        var inputRanges = new Dictionary<string, InputValueRange>(StringComparer.Ordinal);
+        var inputPolicies = new Dictionary<string, InputValuePolicy>(StringComparer.Ordinal);
         foreach (JsonElement input in function.GetProperty("inputs").EnumerateArray()) {
-          JsonElement range = input.GetProperty("range");
-          if (range.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) {
+          JsonElement range = input.TryGetProperty("range", out JsonElement declaredRange)
+              ? declaredRange
+              : default;
+          long? indexNone = input.TryGetProperty("index_none", out JsonElement noneValue)
+              ? ReadIntegerBound(noneValue)
+              : null;
+          if ((range.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) &&
+              indexNone is null) {
             continue;
           }
           DType? dtype = ReadDType(input.GetProperty("dtype"));
           if (dtype is null) {
             continue;
           }
-          bool integer = dtype is DType.I32 or DType.I64 or DType.U8;
-          long? minimumInteger = integer ? ReadIntegerBound(range.GetProperty("min")) : null;
-          long? maximumInteger = integer ? ReadIntegerBound(range.GetProperty("max")) : null;
-          double? minimumFloat = integer ? null : ReadFloatBound(range.GetProperty("min"));
-          double? maximumFloat = integer ? null : ReadFloatBound(range.GetProperty("max"));
-          bool minimumExclusive = range.GetProperty("min_exclusive").GetBoolean();
-          if (minimumInteger is null && maximumInteger is null &&
-              minimumFloat is null && maximumFloat is null) {
-            continue;
+          long? minimumInteger = null;
+          long? maximumInteger = null;
+          double? minimumFloat = null;
+          double? maximumFloat = null;
+          bool minimumExclusive = false;
+          if (range.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined) {
+            bool integer = dtype is DType.I32 or DType.I64 or DType.U8;
+            minimumInteger = integer ? ReadIntegerBound(range.GetProperty("min")) : null;
+            maximumInteger = integer ? ReadIntegerBound(range.GetProperty("max")) : null;
+            minimumFloat = integer ? null : ReadFloatBound(range.GetProperty("min"));
+            maximumFloat = integer ? null : ReadFloatBound(range.GetProperty("max"));
+            minimumExclusive = range.GetProperty("min_exclusive").GetBoolean();
           }
           string name = input.GetProperty("name").GetString() ?? "";
+          string kind = input.GetProperty("kind").GetString() ?? "";
+          string physicalName = kind == "ragged" ? name + ".values" : name;
           bool optional = input.GetProperty("optional").GetBoolean();
-          bool scalar = input.GetProperty("kind").GetString() == "scalar";
-          inputRanges.Add(name, new InputValueRange(
+          bool scalar = kind == "scalar";
+          inputPolicies.Add(physicalName, new InputValuePolicy(
               dtype.Value, optional, scalar, minimumExclusive,
-              minimumInteger, maximumInteger, minimumFloat, maximumFloat));
+              minimumInteger, maximumInteger, minimumFloat, maximumFloat, indexNone));
         }
-        if (inputRanges.Count > 0) {
-          result.Add(functionName, inputRanges);
+        if (inputPolicies.Count > 0) {
+          result.Add(functionName, inputPolicies);
         }
       }
     } catch (Exception error) when (error is JsonException or GspException or InvalidOperationException or KeyNotFoundException) {
-      failures.Add($"gsp.describe returned invalid range data: {error.Message}");
+      failures.Add($"gsp.describe returned invalid input value rules: {error.Message}");
     }
     return result;
   }
@@ -358,7 +369,7 @@ internal static class GenericChecks {
       return null;
     }
     if (!value.TryGetInt64(out long result)) {
-      throw new JsonException($"integer range bound {value.GetRawText()} is not an i64 value");
+      throw new JsonException($"integer bound {value.GetRawText()} is not an i64 value");
     }
     return result;
   }
@@ -376,7 +387,7 @@ internal static class GenericChecks {
       "i32" => DType.I32,
       "u8" => DType.U8,
       "i64" => DType.I64,
-      _ => throw new JsonException($"range dtype {value.GetRawText()} is unknown"),
+      _ => throw new JsonException($"input rule dtype {value.GetRawText()} is unknown"),
     };
   }
 

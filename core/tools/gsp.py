@@ -1050,8 +1050,16 @@ def interface_parameter_row(
     if rows_of is not None:
         properties.append(f"rows_of={rows_of}")
     index_of = parameter.get("index_of")
+    index_none = parameter.get("index_none")
+    if index_none is not None and type(index_none) is not int:
+        raise ToolError(f"gsp.describe has an invalid index_none property for {name!r}")
+    if index_none is not None and index_of is None:
+        raise ToolError(f"gsp.describe has index_none without index_of for {name!r}")
     if index_of is not None:
-        properties.append(f"index_of={index_of}")
+        property_text = f"index_of={index_of}"
+        if index_none is not None:
+            property_text += f" or {index_none}"
+        properties.append(property_text)
     value_range = parameter.get("range")
     if value_range is not None:
         if not isinstance(value_range, dict):
