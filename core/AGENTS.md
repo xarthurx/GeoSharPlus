@@ -391,10 +391,17 @@ solved.expect_no_messages()
 gsp.expect_close(solved.value(1), 6.0, "the area")
 ```
 
+An input of `plugin.solve` is a value, a list of values, or `None` for an input
+without data. A value is a `bool`, an `int`, a `float`, a `str`, a `Mesh`, a
+`Point3d`, a `Vector3d`, a `Plane`, a `Line`, a `Transform`, a `Curve`, a
+`Brep` or a `System.Drawing.Color`. The result has the outputs, and the
+`errors`, `warnings` and `remarks` of the component. `solved.paths(i)` gives
+the paths of the branches of output `i`.
+
 Rules for `tests/rhino_smoke.py`:
 
-1. Keep the three standard tests of the harness: `check_native_library`,
-   `check_components` and `check_mesh_adapter`.
+1. Keep the four standard tests of the harness: `check_native_library`,
+   `check_components`, `check_mesh_adapter` and `check_input_types`.
 2. Add a test for each component. Compare each output with a value that you
    know from a different source.
 3. Add one test that makes a native function fail. Assert that the message

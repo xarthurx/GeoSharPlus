@@ -99,6 +99,10 @@ def main():
         "a mesh keeps its data in the Rhino adapter",
         lambda: plugin.check_mesh_adapter(report),
     )
+    report.run(
+        "each input type of the harness keeps its value",
+        lambda: plugin.check_input_types(report),
+    )
 
     def mesh_centroid_of_a_cube():
         solved = plugin.solve("MeshCentroidComponent", [cube()])

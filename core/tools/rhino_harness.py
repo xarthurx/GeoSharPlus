@@ -36,6 +36,14 @@ from Grasshopper.Kernel import Types as gh_types
 from System.Reflection import BindingFlags
 from System.Runtime.Loader import AssemblyLoadContext
 
+# System.Drawing.Color is in System.Drawing.Primitives on .NET 8 and later, and in
+# System.Drawing on .NET Framework.
+try:
+    clr.AddReference("System.Drawing.Primitives")
+except Exception:  # noqa: BLE001
+    clr.AddReference("System.Drawing")
+from System.Drawing import Color
+
 BINARY_SUFFIXES = (".gha", ".dll", ".dylib")
 ALL_MEMBERS = (
     BindingFlags.Public
@@ -150,16 +158,25 @@ class Report:
 
 
 class Solution:
-    """The result of one solved component."""
+    """The result of one solved component.
 
-    def __init__(self, outputs, errors, warnings):
+    `errors`, `warnings` and `remarks` are the runtime messages of the component.
+    """
+
+    def __init__(self, outputs, errors, warnings, remarks=None, paths=None):
         self.outputs = outputs
         self.errors = errors
         self.warnings = warnings
+        self.remarks = remarks if remarks is not None else []
+        self._paths = paths if paths is not None else [[] for _ in outputs]
 
     def branches(self, index):
         """Return the data of one output: a list of branches, and each branch is a list."""
         return self.outputs[index]
+
+    def paths(self, index):
+        """Return the paths of the branches of one output: a tuple of integers for each branch."""
+        return self._paths[index]
 
     def values(self, index):
         """Return all values of one output, branch after branch."""
@@ -291,7 +308,8 @@ class Plugin:
 
         `component` is the class name. `inputs` has one item for each input parameter, in
         their sequence: a value, a list of values, or None for an input without data. A
-        value is a bool, an int, a float, a str, a Mesh, a Point3d or a Transform.
+        value is a bool, an int, a float, a str, a Mesh, a Point3d, a Vector3d, a Plane, a
+        Line, a Transform, a Curve, a Brep or a System.Drawing.Color.
         """
         instance = System.Activator.CreateInstance(self.find_type(component))
         document = GH_Document()
@@ -318,11 +336,17 @@ class Plugin:
             warnings = [
                 str(m) for m in instance.RuntimeMessages(GH_RuntimeMessageLevel.Warning)
             ]
+            remarks = [
+                str(m) for m in instance.RuntimeMessages(GH_RuntimeMessageLevel.Remark)
+            ]
             outputs = [
                 _branches(parameter.VolatileData)
                 for parameter in instance.Params.Output
             ]
-            return Solution(outputs, errors, warnings)
+            paths = [
+                _paths(parameter.VolatileData) for parameter in instance.Params.Output
+            ]
+            return Solution(outputs, errors, warnings, remarks, paths)
         finally:
             document.Dispose()
 
@@ -524,6 +548,108 @@ class Plugin:
             "the vertex count of the input mesh after AddMesh",
         )
 
+    def check_input_types(self, report):
+        """Test: a value of each type that solve() accepts reaches a parameter unchanged."""
+        geometry = Rhino.Geometry
+        samples = [
+            ("bool", True, lambda v: v is True),
+            ("int", -7, lambda v: v == -7),
+            ("float", 0.1, lambda v: v == 0.1),
+            ("str", "text \u00e9", lambda v: v == "text \u00e9"),
+            (
+                "Mesh",
+                make_mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]),
+                lambda v: v.Vertices.Count == 3 and v.Faces.Count == 1,
+            ),
+            (
+                "Point3d",
+                geometry.Point3d(0.1, 0.2, 0.3),
+                lambda v: (v.X, v.Y, v.Z) == (0.1, 0.2, 0.3),
+            ),
+            (
+                "Vector3d",
+                geometry.Vector3d(1.5, -2.0, 0.25),
+                lambda v: (v.X, v.Y, v.Z) == (1.5, -2.0, 0.25),
+            ),
+            (
+                "Plane",
+                geometry.Plane(geometry.Point3d(1, 2, 3), geometry.Vector3d(0, 0, 1)),
+                lambda v: (v.Origin.X, v.Origin.Y, v.Origin.Z, v.ZAxis.Z) == (1, 2, 3, 1),
+            ),
+            (
+                "Line",
+                geometry.Line(0.0, 0.0, 0.0, 1.0, 2.0, 3.0),
+                lambda v: (v.To.X, v.To.Y, v.To.Z) == (1, 2, 3),
+            ),
+            (
+                "Transform",
+                geometry.Transform.Translation(1.0, 2.0, 3.0),
+                lambda v: (v[0, 3], v[1, 3], v[2, 3]) == (1, 2, 3),
+            ),
+            (
+                "Curve",
+                geometry.LineCurve(geometry.Point3d(0, 0, 0), geometry.Point3d(3, 4, 0)),
+                lambda v: abs(v.GetLength() - 5.0) < 1e-12,
+            ),
+            (
+                "Brep",
+                geometry.Brep.CreateFromBox(geometry.BoundingBox(0, 0, 0, 1, 2, 3)),
+                lambda v: v.Faces.Count == 6,
+            ),
+            (
+                "Color",
+                Color.FromArgb(255, 10, 20, 30),
+                lambda v: (v.A, v.R, v.G, v.B) == (255, 10, 20, 30),
+            ),
+        ]
+        document = GH_Document()
+        try:
+            sources = []
+            for _, value, _ in samples:
+                source = _source_parameter(value)
+                document.AddObject(source, False)
+                sources.append(source)
+            numbers = _source_parameter([1, 2, 3])
+            document.AddObject(numbers, False)
+            document.Enabled = True
+            document.NewSolution(True, GH_SolutionMode.Silent)
+            problems = []
+            for (name, _, check), source in zip(samples, sources):
+                branches = _branches(source.VolatileData)
+                if [len(branch) for branch in branches] != [1]:
+                    problems.append(f"{name}: the branches are {branches!r}")
+                elif not check(branches[0][0]):
+                    problems.append(f"{name}: the value changed to {branches[0][0]!r}")
+            expect(not problems, "; ".join(problems))
+            expect_equal(_branches(numbers.VolatileData), [[1, 2, 3]], "a list of values")
+            expect_equal(_paths(numbers.VolatileData), [(0,)], "the path of a list of values")
+        finally:
+            document.Dispose()
+        report.info("input types: " + ", ".join(name for name, _, _ in samples))
+
+
+def _input_kinds():
+    """Return (type, parameter class, data class) for each value type of an input.
+
+    The sequence matters: a bool is also an int in Python.
+    """
+    geometry = Rhino.Geometry
+    return (
+        (bool, gh_params.Param_Boolean, gh_types.GH_Boolean),
+        (int, gh_params.Param_Integer, gh_types.GH_Integer),
+        (float, gh_params.Param_Number, gh_types.GH_Number),
+        (str, gh_params.Param_String, gh_types.GH_String),
+        (geometry.Mesh, gh_params.Param_Mesh, gh_types.GH_Mesh),
+        (geometry.Point3d, gh_params.Param_Point, gh_types.GH_Point),
+        (geometry.Vector3d, gh_params.Param_Vector, gh_types.GH_Vector),
+        (geometry.Plane, gh_params.Param_Plane, gh_types.GH_Plane),
+        (geometry.Line, gh_params.Param_Line, gh_types.GH_Line),
+        (geometry.Transform, gh_params.Param_Transform, gh_types.GH_Transform),
+        (geometry.Curve, gh_params.Param_Curve, gh_types.GH_Curve),
+        (geometry.Brep, gh_params.Param_Brep, gh_types.GH_Brep),
+        (Color, gh_params.Param_Colour, gh_types.GH_Colour),
+    )
+
 
 def _source_parameter(values):
     """Return a floating parameter that has the values as its data."""
@@ -533,20 +659,10 @@ def _source_parameter(values):
             "an input needs one value or more. Use None for an input without data."
         )
     first = items[0]
-    if isinstance(first, bool):
-        parameter, goo = gh_params.Param_Boolean(), gh_types.GH_Boolean
-    elif isinstance(first, int):
-        parameter, goo = gh_params.Param_Integer(), gh_types.GH_Integer
-    elif isinstance(first, float):
-        parameter, goo = gh_params.Param_Number(), gh_types.GH_Number
-    elif isinstance(first, str):
-        parameter, goo = gh_params.Param_String(), gh_types.GH_String
-    elif isinstance(first, Rhino.Geometry.Mesh):
-        parameter, goo = gh_params.Param_Mesh(), gh_types.GH_Mesh
-    elif isinstance(first, Rhino.Geometry.Point3d):
-        parameter, goo = gh_params.Param_Point(), gh_types.GH_Point
-    elif isinstance(first, Rhino.Geometry.Transform):
-        parameter, goo = gh_params.Param_Transform(), gh_types.GH_Transform
+    for kind, parameter_class, goo in _input_kinds():
+        if isinstance(first, kind):
+            parameter = parameter_class()
+            break
     else:
         raise TypeError(
             "the harness has no parameter for a value of the type "
@@ -563,6 +679,11 @@ def _branches(data):
         [_value(goo) for goo in data.get_Branch(index)]
         for index in range(data.PathCount)
     ]
+
+
+def _paths(data):
+    """Return the paths of the branches of a parameter: a tuple of integers for each branch."""
+    return [tuple(int(index) for index in path.Indices) for path in data.Paths]
 
 
 def _value(goo):
