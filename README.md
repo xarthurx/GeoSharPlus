@@ -155,7 +155,7 @@ Supported platforms are Windows x64 and macOS arm64. Intel Macs are not supporte
 
 ## Projects
 
-- [IG-Mesh](https://github.com/xarthurx/IG-Mesh) - mesh processing in Grasshopper. It uses version 1.
+- [igMesh](https://github.com/xarthurx/igMesh) - mesh processing in Grasshopper. It uses version 2 since 0.7.0.
 - [BeingAliveLanguage](https://beingalivelanguage.arch.ethz.ch) - computational diagrams for living systems. It uses version 1.
 
 ## License
