@@ -122,7 +122,7 @@ Save your work in Rhino first: native code with a defect can stop Rhino. CI does
 A plugin repository holds a copy of `core/`. `gsp.lock` records the version and the hash of each file. Do not edit the copy.
 
 ```
-python3 core/tools/gsp.py update --from https://github.com/xarthurx/GeoSharPlus.git --ref v2.0.0
+python3 core/tools/gsp.py update --from https://github.com/xarthurx/GeoSharPlus.git --ref v2.1.0
 ```
 
 The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for the new version. It refuses to continue if `core/` has local edits.
@@ -156,7 +156,7 @@ Supported platforms are Windows x64 and macOS arm64. Intel Macs are not supporte
 ## Projects
 
 - [igMesh](https://github.com/xarthurx/igMesh) - mesh processing in Grasshopper. It uses version 2 since 0.7.0.
-- [BeingAliveLanguage](https://beingalivelanguage.arch.ethz.ch) - computational diagrams for living systems. It uses version 1.
+- [BeingAliveLanguage](https://beingalivelanguage.arch.ethz.ch) - computational diagrams for living systems. It uses version 2 since 1.1.0.
 
 ## License
 
