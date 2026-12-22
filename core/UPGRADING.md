@@ -6,8 +6,9 @@ given sequence.
 
 ## 2.1.0
 
-The Rhino test harness accepts more input types. The native code, the C# code
-and the bundle format do not change.
+The Rhino test harness accepts more input types, and it loads the managed
+assemblies of the plugin package, for example the assemblies of NuGet
+packages. The native code, the C# code and the bundle format do not change.
 
 1. Find each place in `tests/rhino_smoke.py` that builds its own Grasshopper
    parameter for a `Rectangle3d`, an `Interval` or an object of the plugin.
@@ -15,6 +16,8 @@ and the bundle format do not change.
    `core/AGENTS.md` does not list goes in a generic parameter
    (`Param_GenericObject`).
 2. Run `python3 core/tools/gsp.py check`. Then run the Rhino test.
+   `check_components` reports each managed assembly of `artifacts/plugin/`
+   and fails if one does not load.
 
 ## 2.0.0
 

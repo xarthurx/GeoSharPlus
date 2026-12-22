@@ -33,7 +33,7 @@ import Grasshopper
 from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
 from Grasshopper.Kernel import Parameters as gh_params
 from Grasshopper.Kernel import Types as gh_types
-from System.Reflection import BindingFlags
+from System.Reflection import Assembly, AssemblyName, BindingFlags
 from System.Runtime.Loader import AssemblyLoadContext
 
 # System.Drawing.Color is in System.Drawing.Primitives on .NET 8 and later, and in
@@ -89,6 +89,16 @@ def make_mesh(vertices, faces):
     for face in faces:
         mesh.Faces.AddFace(*face)
     return mesh
+
+
+def _managed_assembly_name(path):
+    """Return the AssemblyName of a managed .dll, or None for another file."""
+    if not path.lower().endswith(".dll"):
+        return None
+    try:
+        return AssemblyName.GetAssemblyName(path)
+    except Exception:  # noqa: BLE001
+        return None  # A native library has no assembly name.
 
 
 def _message(error):
@@ -244,6 +254,17 @@ class Plugin:
         self.context = AssemblyLoadContext(
             f"gsp-rhino-test-{build}-{time.time()!r}", False
         )
+        # A plugin can ship the managed assemblies of its NuGet packages next to the .gha.
+        # A new context does not look in that folder, so this resolver loads them from the copy.
+        folder, context = self.folder, self.context
+
+        def resolve(_context, name):
+            path = os.path.join(folder, str(name.Name) + ".dll")
+            return context.LoadFromAssemblyPath(path) if os.path.isfile(path) else None
+
+        # Keep a reference: the context holds only the delegate.
+        self._resolver = System.Func[AssemblyLoadContext, AssemblyName, Assembly](resolve)
+        self.context.Resolving += self._resolver
         self.assembly = self.context.LoadFromAssemblyPath(self.path)
         report.info(f"plugin: {plugins[0]}, build {build}")
         report.info("loaded from: " + self.folder)
@@ -392,8 +413,22 @@ class Plugin:
         No component of a different plugin in this Rhino can have the ComponentGuid of a
         component of the plugin. An installed version of the same plugin (the same
         GH_AssemblyInfo Id) can have it: a new version keeps the identifiers of the old one.
+        Each managed .dll of the package, for example of a NuGet package, must load.
         """
         problems = []
+        managed = []
+        for name in sorted(os.listdir(self.folder)):
+            assembly_name = _managed_assembly_name(os.path.join(self.folder, name))
+            if assembly_name is None:
+                continue
+            try:
+                self.context.LoadFromAssemblyName(assembly_name)
+            except Exception as error:  # noqa: BLE001
+                problems.append(f"the managed assembly {name} does not load: {_message(error)}")
+            else:
+                managed.append(f"{assembly_name.Name} {assembly_name.Version}")
+        if managed:
+            report.info("managed assemblies: " + ", ".join(managed))
         server = Grasshopper.Instances.ComponentServer
         info_base = clr.GetClrType(Grasshopper.Kernel.GH_AssemblyInfo)
         infos = [

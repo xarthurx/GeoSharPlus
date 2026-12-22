@@ -415,7 +415,9 @@ Rules for `tests/rhino_smoke.py`:
 
 The harness loads a copy of the plugin into its own load context. Thus you
 can build the plugin again and run the test again without a restart of Rhino,
-and the test adds nothing to the Grasshopper ribbon.
+and the test adds nothing to the Grasshopper ribbon. The context also loads
+the managed assemblies in `artifacts/plugin/`, for example the assemblies of
+NuGet packages. `check_components` fails if one of them does not load.
 
 Limits of the Rhino test:
 
