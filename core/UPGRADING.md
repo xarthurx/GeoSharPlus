@@ -4,6 +4,18 @@
 old core and the new core. Each section is a procedure. Do the steps in the
 given sequence.
 
+## 2.1.0
+
+The Rhino test harness accepts more input types. The native code, the C# code
+and the bundle format do not change.
+
+1. Find each place in `tests/rhino_smoke.py` that builds its own Grasshopper
+   parameter for a `Rectangle3d`, an `Interval` or an object of the plugin.
+   Give the value to `plugin.solve()` instead. A value of a type that
+   `core/AGENTS.md` does not list goes in a generic parameter
+   (`Param_GenericObject`).
+2. Run `python3 core/tools/gsp.py check`. Then run the Rhino test.
+
 ## 2.0.0
 
 Version 2 is a new design. It is not compatible with version 1. A plugin moves

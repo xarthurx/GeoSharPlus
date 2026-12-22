@@ -395,8 +395,10 @@ The first argument of `plugin.solve` is a class name or a component instance.
 Give an instance to solve a component after it read saved data with `Read()`.
 An input of `plugin.solve` is a value, a list of values, or `None` for an input
 without data. A value is a `bool`, an `int`, a `float`, a `str`, a `Mesh`, a
-`Point3d`, a `Vector3d`, a `Plane`, a `Line`, a `Transform`, a `Curve`, a
-`Brep` or a `System.Drawing.Color`. The result has the outputs, and the
+`Point3d`, a `Vector3d`, a `Plane`, a `Line`, a `Rectangle3d`, an `Interval`,
+a `Transform`, a `Curve`, a `Brep` or a `System.Drawing.Color`. Any other
+object goes in a generic parameter, for example an object that an output of a
+plugin component gave. The result has the outputs, and the
 `errors`, `warnings` and `remarks` of the component. `solved.paths(i)` gives
 the paths of the branches of output `i`.
 

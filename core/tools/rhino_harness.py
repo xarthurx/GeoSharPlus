@@ -310,7 +310,9 @@ class Plugin:
         saved data with Read(). `inputs` has one item for each input parameter, in their
         sequence: a value, a list of values, or None for an input without data. A value is a
         bool, an int, a float, a str, a Mesh, a Point3d, a Vector3d, a Plane, a Line, a
-        Transform, a Curve, a Brep or a System.Drawing.Color.
+        Rectangle3d, an Interval, a Transform, a Curve, a Brep or a System.Drawing.Color.
+        Any other object goes in a generic parameter, for example an object that an output
+        of a plugin component gave.
         """
         if isinstance(component, str):
             instance = System.Activator.CreateInstance(self.find_type(component))
@@ -621,6 +623,21 @@ class Plugin:
                 Color.FromArgb(255, 10, 20, 30),
                 lambda v: (v.A, v.R, v.G, v.B) == (255, 10, 20, 30),
             ),
+            (
+                "Rectangle3d",
+                geometry.Rectangle3d(geometry.Plane.WorldXY, 2.0, 3.0),
+                lambda v: (v.Width, v.Height) == (2, 3),
+            ),
+            (
+                "Interval",
+                geometry.Interval(-1.5, 2.5),
+                lambda v: (v.T0, v.T1) == (-1.5, 2.5),
+            ),
+            (
+                "other object",
+                System.Version(1, 2, 3),
+                lambda v: str(v) == "1.2.3",
+            ),
         ]
         document = GH_Document()
         try:
@@ -664,6 +681,8 @@ def _input_kinds():
         (geometry.Vector3d, gh_params.Param_Vector, gh_types.GH_Vector),
         (geometry.Plane, gh_params.Param_Plane, gh_types.GH_Plane),
         (geometry.Line, gh_params.Param_Line, gh_types.GH_Line),
+        (geometry.Rectangle3d, gh_params.Param_Rectangle, gh_types.GH_Rectangle),
+        (geometry.Interval, gh_params.Param_Interval, gh_types.GH_Interval),
         (geometry.Transform, gh_params.Param_Transform, gh_types.GH_Transform),
         (geometry.Curve, gh_params.Param_Curve, gh_types.GH_Curve),
         (geometry.Brep, gh_params.Param_Brep, gh_types.GH_Brep),
@@ -684,13 +703,22 @@ def _source_parameter(values):
             parameter = parameter_class()
             break
     else:
-        raise TypeError(
-            "the harness has no parameter for a value of the type "
-            + type(first).__name__
-        )
+        # Any other object, for example an object that a plugin component gave as an output.
+        parameter, goo = gh_params.Param_GenericObject(), _generic_goo
     for item in items:
         parameter.PersistentData.Append(goo(item))
     return parameter
+
+
+def _generic_goo(item):
+    """Return the Grasshopper data item of an object of any type.
+
+    A Grasshopper data item (IGH_Goo) goes in as it is. Other objects go in a
+    GH_ObjectWrapper, as Grasshopper wraps them on a generic output.
+    """
+    if clr.GetClrType(gh_types.IGH_Goo).IsInstanceOfType(item):
+        return item
+    return gh_types.GH_ObjectWrapper(item)
 
 
 def _branches(data):

@@ -154,8 +154,10 @@ public class SmokeTests {
   }
 
   [Fact]
-  public void CoreVersionIs200() {
-    Assert.Equal("2.0.0", Native.CoreVersion());
+  public void CoreVersionMatchesTheVersionFile() {
+    string version = File.ReadAllText(
+        Path.Combine(CoreTestSupport.RepositoryRoot(), "core", "VERSION")).Trim();
+    Assert.Equal(version, Native.CoreVersion());
   }
 
   [Fact]
