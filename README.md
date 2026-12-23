@@ -122,7 +122,7 @@ Save your work in Rhino first: native code with a defect can stop Rhino. CI does
 A plugin repository holds a copy of `core/`. `gsp.lock` records the version and the hash of each file. Do not edit the copy.
 
 ```
-python3 core/tools/gsp.py update --from https://github.com/xarthurx/GeoSharPlus.git --ref v2.1.0
+python3 core/tools/gsp.py update --from https://github.com/xarthurx/GeoSharPlus.git --ref v2.2.0
 ```
 
 The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for the new version. It refuses to continue if `core/` has local edits.
