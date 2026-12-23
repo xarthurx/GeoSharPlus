@@ -37,6 +37,25 @@ public class MeshFacePackingTests {
     Assert.Equal(new[] { 0, 1, 2, 2, 2, 3, 4, 5 }, packed);
   }
 
+  [Fact]
+  public void PackFacesRejectsQuadsWhenTrianglesAreRequested() {
+    var error = Assert.Throws<ArgumentException>(() => MeshFacePacking.PackFaces(
+        new[] { new MeshFaceIndices(0, 1, 2, 3) },
+        static face => face,
+        MeshFaces.Triangles,
+        out _));
+
+    Assert.Contains("caller must give triangles", error.Message);
+  }
+
+  [Fact]
+  public void PackQuadRowsRejectsQuadsWhenTrianglesAreRequested() {
+    var error = Assert.Throws<ArgumentException>(() => MeshFacePacking.PackQuadRows(
+        new[] { 0, 1, 2, 3 }, MeshFaces.Triangles, out _));
+
+    Assert.Contains("caller must give triangles", error.Message);
+  }
+
   // PackQuadRows gets the faces as Rhino gives them in one call. It must give the same
   // result as PackFaces for each mode.
   // The parameter is an int: a public test method cannot have the internal type MeshFaces.
@@ -53,6 +72,9 @@ public class MeshFacePackingTests {
       Array.Empty<MeshFaceIndices>(),
     };
     foreach (MeshFaceIndices[] faces in meshes) {
+      if (mode == MeshFaces.Triangles && Array.Exists(faces, static face => face.C != face.D)) {
+        continue;
+      }
       int[] expected = MeshFacePacking.PackFaces(faces, static face => face, mode, out int expectedColumns);
       var rows = new int[4 * faces.Length];
       for (int i = 0; i < faces.Length; i++) {

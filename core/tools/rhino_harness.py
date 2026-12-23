@@ -566,9 +566,108 @@ class Plugin:
         )
         expect_equal(
             list(self.get(entries["t.F"], "Data")),
-            [0, 1, 2, 0, 2, 3, 1, 4, 2],
+            [0, 1, 2, 1, 4, 2, 0, 2, 3],
             "the array F of AddMesh with MeshFaces.Triangles",
         )
+        expect_equal(mesh.Faces.QuadCount, 1, "the input quad count after AddMesh")
+
+        def check_triangle_conversion(triangle_mesh, label):
+            face_count = triangle_mesh.Faces.Count
+            quad_count = triangle_mesh.Faces.QuadCount
+            duplicate = triangle_mesh.DuplicateMesh()
+            duplicate.Faces.ConvertQuadsToTriangles()
+            expected = []
+            for face_index in range(duplicate.Faces.Count):
+                face = duplicate.Faces[face_index]
+                expected.extend((face.A, face.B, face.C))
+
+            triangle_bundle = System.Activator.CreateInstance(self.find_type("Gsp.Bundle"))
+            self.call_static(
+                "Gsp.BundleRhinoExtensions",
+                "AddMesh",
+                triangle_bundle,
+                triangle_mesh,
+                "",
+                System.Enum.Parse(mode, "Triangles"),
+            )
+            triangle_entries = {
+                str(self.get(entry, "Name")): entry
+                for entry in self.get(triangle_bundle, "Entries")
+            }
+            actual = list(self.get(triangle_entries["F"], "Data"))
+            expect_equal(actual, expected, label + " triangle rows")
+            expected_vertices = [
+                value
+                for vertex in triangle_mesh.Vertices.ToPoint3dArray()
+                for value in (vertex.X, vertex.Y, vertex.Z)
+            ]
+            expect_equal(
+                list(self.get(triangle_entries["V"], "Data")),
+                expected_vertices,
+                label + " input vertices",
+            )
+
+            sources = list(
+                self.call_static(
+                    "Gsp.BundleRhinoExtensions", "TriangleSourceFaces", triangle_mesh
+                )
+            )
+            expect_equal(len(sources), len(expected) // 3, label + " source map length")
+            expect_equal(
+                sources[:face_count], list(range(face_count)), label + " source map prefix"
+            )
+            for row, source_face in enumerate(sources):
+                face = triangle_mesh.Faces[source_face]
+                face_vertices = (face.A, face.B, face.C, face.D)
+                row_vertices = actual[3 * row : 3 * row + 3]
+                expect(
+                    all(vertex in face_vertices for vertex in row_vertices),
+                    f"{label} triangle row {row} does not belong to source face {source_face}",
+                )
+            expect_equal(
+                triangle_mesh.Faces.QuadCount,
+                quad_count,
+                label + " input quad count after conversion calls",
+            )
+            return actual, sources
+
+        short_diagonal = make_mesh(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0.5), (0, 1, 0)], [(0, 1, 2, 3)]
+        )
+        short_rows, short_sources = check_triangle_conversion(short_diagonal, "short diagonal")
+        expect_equal(short_rows, [0, 1, 3, 1, 2, 3], "the short diagonal split")
+        expect_equal(short_sources, [0, 0], "the short diagonal source map")
+
+        strip_vertices = [
+            (float(x), float(y), 0.3 * x * y)
+            for y in range(2)
+            for x in range(4)
+        ]
+        strip = make_mesh(
+            strip_vertices,
+            [(0, 1, 5, 4), (1, 2, 5), (2, 6, 5), (2, 3, 7, 6)],
+        )
+        strip_rows, strip_sources = check_triangle_conversion(strip, "curved strip")
+        expect_equal(
+            strip_rows,
+            [0, 1, 4, 1, 2, 5, 2, 6, 5, 2, 3, 6, 1, 5, 4, 3, 7, 6],
+            "the curved strip triangle rows",
+        )
+        expect_equal(strip_sources, [0, 1, 2, 3, 0, 3], "the curved strip source map")
+
+        sphere = Rhino.Geometry.Mesh.CreateFromSphere(
+            Rhino.Geometry.Sphere(Rhino.Geometry.Point3d.Origin, 1.0), 20, 10
+        )
+        check_triangle_conversion(sphere, "sphere")
+
+        triangle_mesh = make_mesh(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+        )
+        triangle_rows, triangle_sources = check_triangle_conversion(
+            triangle_mesh, "triangle mesh"
+        )
+        expect_equal(triangle_rows, [0, 1, 2], "triangle-only face rows")
+        expect_equal(triangle_sources, [0], "triangle-only source map")
 
         # The native library returns the same arrays, and GetMesh makes a mesh from them.
         echo_transform = self.call_static(

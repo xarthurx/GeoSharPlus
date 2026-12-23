@@ -4,6 +4,25 @@
 old core and the new core. Each section is a procedure. Do the steps in the
 given sequence.
 
+## 2.2.0
+
+After `gsp.py update` copies core 2.2.0, follow these steps.
+
+1. Find each function that declares `.triangles()`. Results can change for a
+   mesh with quads. Triangle mesh results do not change.
+2. Check each quad result against a duplicate after
+   `Faces.ConvertQuadsToTriangles()`. Rhino splits each quad along its shorter
+   diagonal. If both diagonals have equal length, Rhino uses a-c. The first
+   triangle keeps the input face index. Rhino appends the second triangle
+   after the last face. A degenerate quad can keep one triangle and have no
+   appended row.
+3. If an output index names a face of the input mesh, map each triangle row
+   with `mesh.TriangleSourceFaces()` when `mesh.Faces.QuadCount > 0`. Keep an
+   index that names a row of a triangle list as a triangle row index.
+4. Update the expected arrays in `tests/rhino_smoke.py` for meshes with quads.
+   The triangle rows can change order.
+5. Run `python3 core/tools/gsp.py check`. Then run the Rhino test.
+
 ## 2.1.0
 
 The Rhino test harness accepts more input types, and it loads the managed
