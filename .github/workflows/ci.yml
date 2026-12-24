@@ -77,11 +77,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # One download for each platform. One download that merges the two artifacts writes the
+      # two builds of the plugin assembly to the same file at the same time. The file can then
+      # be a mix of the two builds, and Rhino cannot load it. A plugin repository that copies
+      # this job must keep the two downloads.
       - uses: actions/download-artifact@v8
         with:
-          pattern: plugin-*
+          name: plugin-Windows
           path: package
-          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-macOS
+          path: package-macos
+
+      # The package has the managed files of the Windows build and the two native libraries.
+      - name: Add the macOS native library
+        run: |
+          count=$(find package-macos -maxdepth 1 -name '*.dylib' | wc -l)
+          if [ "$count" -ne 1 ]; then echo "The macOS artifact must have one .dylib file"; exit 1; fi
+          cp package-macos/*.dylib package/
+          rm -r package-macos
+          sha256sum package/*
 
       - name: Check the package
         run: python3 core/tools/gsp.py check-package package --require win,mac --native "$GSP_NATIVE_NAME"
