@@ -149,6 +149,180 @@ def main():
         for index, normal in enumerate(normals):
             gsp.expect_close(normal.Length, 1.0, f"the length of normal {index}")
 
+    def triangle_mode_handles_unconverted_quads():
+        cases = [
+            (
+                "(4,4,6,7)",
+                (4, 4, 6, 7),
+                (),
+                [0, 1, 2, 4, 6, 7, 8, 9, 11, 0, 2, 3, 9, 10, 11],
+                [0, 1, 2, 0, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has three different vertices and is used as one triangle.",
+            ),
+            (
+                "(4,5,5,7)",
+                (4, 5, 5, 7),
+                (),
+                [0, 1, 2, 5, 7, 4, 8, 9, 11, 0, 2, 3, 9, 10, 11],
+                [0, 1, 2, 0, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has three different vertices and is used as one triangle.",
+            ),
+            (
+                "(4,5,6,4)",
+                (4, 5, 6, 4),
+                (),
+                [0, 1, 2, 4, 5, 6, 8, 9, 11, 0, 2, 3, 9, 10, 11],
+                [0, 1, 2, 0, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has three different vertices and is used as one triangle.",
+            ),
+            (
+                "(4,5,4,7)",
+                (4, 5, 4, 7),
+                (),
+                [0, 1, 2, 4, 5, 4, 8, 9, 11, 0, 2, 3, 4, 4, 7, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "(4,5,6,5)",
+                (4, 5, 6, 5),
+                (),
+                [0, 1, 2, 4, 5, 5, 8, 9, 11, 0, 2, 3, 5, 6, 5, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "(4,4,4,7)",
+                (4, 4, 4, 7),
+                (),
+                [0, 1, 2, 4, 4, 4, 8, 9, 11, 0, 2, 3, 4, 4, 7, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "(4,5,5,4)",
+                (4, 5, 5, 4),
+                (),
+                [0, 1, 2, 4, 5, 5, 8, 9, 11, 0, 2, 3, 4, 5, 4, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "(4,5,4,5)",
+                (4, 5, 4, 5),
+                (),
+                [0, 1, 2, 4, 5, 4, 8, 9, 11, 0, 2, 3, 4, 4, 5, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "two pairs at one place",
+                (4, 5, 6, 7),
+                ((4, 6), (5, 7)),
+                [0, 1, 2, 4, 5, 6, 8, 9, 11, 0, 2, 3, 4, 6, 7, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+            (
+                "four vertices at one place",
+                (4, 5, 6, 7),
+                ((4, 5, 6, 7),),
+                [0, 1, 2, 4, 5, 6, 8, 9, 11, 0, 2, 3, 4, 6, 7, 9, 10, 11],
+                [0, 1, 2, 0, 1, 2],
+                "Rhino cannot split 1 quad face of the mesh into triangles: the face has a repeated vertex, or its opposite corners are at the same place. 1 face has no area, and its triangles have no area.",
+            ),
+        ]
+        base_vertices = [
+            (0, 0, 0),
+            (2, 0, 0),
+            (1.5, 1, 0),
+            (0, 1.5, 0),
+            (2, 0, 0),
+            (3, 0, 0),
+            (3, 1, 0),
+            (2, 1, 0),
+            (5, 0, 0),
+            (7, 0, 0),
+            (8, 2, 0),
+            (5, 1, 0),
+        ]
+        triangle_mode = gsp.System.Enum.Parse(
+            plugin.find_type("Gsp.MeshFaces"), "Triangles"
+        )
+        for name, middle_face, groups, expected_rows, expected_sources, expected_warning in cases:
+            vertices = list(base_vertices)
+            for group in groups:
+                shared_point = vertices[group[0]]
+                for index in group[1:]:
+                    vertices[index] = shared_point
+            mesh = gsp.make_mesh(
+                vertices, [(0, 1, 2, 3), middle_face, (8, 9, 10, 11)]
+            )
+
+            solved = plugin.solve("VertexNormalsComponent", [mesh])
+            gsp.expect(
+                not solved.errors,
+                f"{name}: VertexNormalsComponent errors are {solved.errors!r}",
+            )
+            gsp.expect(
+                expected_warning in solved.warnings,
+                f"{name}: expected warning {expected_warning!r} in {solved.warnings!r}",
+            )
+
+            reference = gsp.triangulated_mesh(mesh)
+            raw_rows = list(reference.Faces.ToIntArray(False))
+            reference_rows = [
+                value
+                for offset in range(0, len(raw_rows), 4)
+                for value in raw_rows[offset : offset + 3]
+            ]
+            gsp.expect_equal(
+                reference_rows, expected_rows, f"{name}: harness triangle rows"
+            )
+            gsp.expect_equal(
+                gsp.triangle_source_faces(mesh),
+                expected_sources,
+                f"{name}: harness source faces",
+            )
+
+            bundle = gsp.System.Activator.CreateInstance(
+                plugin.find_type("Gsp.Bundle")
+            )
+            plugin.call_static(
+                "Gsp.BundleRhinoExtensions", "AddMesh", bundle, mesh, "", triangle_mode
+            )
+            entries = {
+                str(plugin.get(entry, "Name")): entry
+                for entry in plugin.get(bundle, "Entries")
+            }
+            face_entry = entries["F"]
+            gsp.expect_equal(
+                int(plugin.get(face_entry, "Cols")),
+                3,
+                f"{name}: adapter F columns",
+            )
+            gsp.expect_equal(
+                list(plugin.get(face_entry, "Data")),
+                expected_rows,
+                f"{name}: adapter triangle rows",
+            )
+            adapter_sources = plugin.call_static(
+                "Gsp.BundleRhinoExtensions", "TriangleSourceFaces", mesh
+            )
+            gsp.expect_equal(
+                list(adapter_sources), expected_sources, f"{name}: adapter source faces"
+            )
+
+        regular_quads = gsp.make_mesh(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0), (2, 1, 0)],
+            [(0, 1, 2, 3), (1, 4, 5, 2)],
+        )
+        regular_solved = plugin.solve("VertexNormalsComponent", [regular_quads])
+        gsp.expect(
+            not any("Rhino cannot split" in warning for warning in regular_solved.warnings),
+            f"regular quads: unexpected warning in {regular_solved.warnings!r}",
+        )
+
     def vertex_adjacency_of_a_cube():
         solved = plugin.solve("VertexAdjacencyComponent", [cube()])
         solved.expect_no_messages()
@@ -276,6 +450,10 @@ def main():
     report.run("Vertex Normals: a regular octahedron", vertex_normals_of_an_octahedron)
     report.run(
         "Vertex Normals: a quad mesh becomes triangles", vertex_normals_of_a_quad_mesh
+    )
+    report.run(
+        "Vertex Normals: Rhino leaves some quads unconverted",
+        triangle_mode_handles_unconverted_quads,
     )
     report.run("Vertex Adjacency: a unit cube", vertex_adjacency_of_a_cube)
     report.run(
