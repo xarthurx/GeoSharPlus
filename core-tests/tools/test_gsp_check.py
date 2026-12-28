@@ -12,6 +12,9 @@ import shlex
 import sys
 import time
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from unittest.mock import patch
 
 from gsp_test_support import TempDirTest, gsp, make_core, run_tool, write_files
 
@@ -25,21 +28,34 @@ class CheckTests(TempDirTest):
         self.assert_no_traceback(result)
         return result.stdout
 
-    def test_plugin_repository_has_the_plugin_steps_only(self) -> None:
+    def test_plugin_repository_has_sanitizer_steps_on_non_windows(self) -> None:
         make_core(self.tmp, "2.0.0")
         write_files(self.tmp, {"Directory.Build.props": PROPS})
         output = self.dry_run()
         preset = "windows" if sys.platform == "win32" else "macos"
         platform = "win" if sys.platform == "win32" else "mac"
-        self.assertIn("step 1/8: core/ agrees with gsp.lock", output)
-        self.assertIn("step 5/8: interface listing is current", output)
+        steps = 8 if sys.platform == "win32" else 11
+        self.assertIn(f"step 1/{steps}: core/ agrees with gsp.lock", output)
+        self.assertIn(f"step 5/{steps}: interface listing is current", output)
         self.assertIn(f"cmake --preset {preset}", output)
         self.assertIn(f"ctest --preset {preset}", output)
         self.assertIn("dotnet test", output)
         self.assertIn("-c Release", output)
         self.assertIn(f"--require {platform} --native FooNative", output)
         self.assertNotIn("core tests", output)
-        self.assertIn("8 steps listed. No step ran.", output)
+        self.assertIn(f"{steps} steps listed. No step ran.", output)
+        if sys.platform == "win32":
+            self.assertNotIn("sanitizer build:", output)
+        else:
+            for title in (
+                "sanitizer build: configure",
+                "sanitizer build: build",
+                "sanitizer build: replay the case files",
+            ):
+                self.assertIn(title, output)
+            self.assertIn(
+                f"step 11/{steps}: sanitizer build: replay the case files", output
+            )
 
     def test_upstream_repository_also_has_the_core_test_steps(self) -> None:
         make_core(self.tmp, "2.0.0")
@@ -56,7 +72,14 @@ class CheckTests(TempDirTest):
             "core tests, C#",
         ):
             self.assertIn(title, output)
-        self.assertIn("13 steps listed. No step ran.", output)
+        steps = 13 if sys.platform == "win32" else 16
+        self.assertIn(f"{steps} steps listed. No step ran.", output)
+        if sys.platform == "win32":
+            self.assertNotIn("sanitizer build:", output)
+        else:
+            self.assertIn("step 16/16: sanitizer build: replay the case files", output)
+        with patch.object(gsp.sys, "platform", "win32"):
+            self.assertEqual(len(gsp.check_steps(self.tmp)), 13)
 
     def test_directory_properties_select_other_folders(self) -> None:
         make_core(self.tmp, "2.0.0")
@@ -97,12 +120,14 @@ class CheckTests(TempDirTest):
         self.assertEqual(run_tool("lock", "--root", self.tmp).returncode, 0)
         (self.tmp / "core" / "SPEC.md").write_bytes(b"# Spec\n\nChanged.\n")
         result = run_tool("check", "--root", self.tmp)
+        steps = 8 if sys.platform == "win32" else 11
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("modified: SPEC.md", result.stdout)
         self.assertIn(
-            "FAILED: step 1/8: core/ agrees with gsp.lock (exit code 1)", result.stdout
+            f"FAILED: step 1/{steps}: core/ agrees with gsp.lock (exit code 1)",
+            result.stdout,
         )
-        self.assertNotIn("step 2/8", result.stdout)
+        self.assertNotIn(f"step 2/{steps}:", result.stdout)
         self.assert_no_traceback(result)
 
 
@@ -139,10 +164,86 @@ class RecordVariableTests(TempDirTest):
         build_lines = [
             line for line in result.stdout.splitlines() if "cmake --build" in line
         ]
-        self.assertEqual(len(build_lines), 2, result.stdout)
+        expected_builds = 2 if sys.platform == "win32" else 3
+        self.assertEqual(len(build_lines), expected_builds, result.stdout)
         for line in build_lines:
             self.assertRegex(line, r" --parallel [1-9][0-9]*$")
         self.assertEqual(gsp.build_jobs(), str(os.cpu_count() or 1))
+
+
+class SanitizeTests(TempDirTest):
+    def test_sanitize_dry_run_lists_only_the_three_build_steps(self) -> None:
+        make_core(self.tmp, "2.0.0")
+        props = (
+            b"<Project><PropertyGroup>\n"
+            b"  <GspNativeName>FooNative</GspNativeName>\n"
+            b"  <GspNativeSourceDir>cpp</GspNativeSourceDir>\n"
+            b"  <GspTestsDir>Foo.Tests</GspTestsDir>\n"
+            b"</PropertyGroup></Project>\n"
+        )
+        write_files(self.tmp, {"Directory.Build.props": props})
+        result = run_tool("sanitize", "--dry-run", "--root", self.tmp)
+        if sys.platform == "win32":
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Sanitizer steps are not available on Windows.", result.stderr)
+            return
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build = self.tmp / "artifacts" / "sanitize" / "build"
+        artifacts = self.tmp / "artifacts" / "sanitize"
+        native = self.tmp / "cpp"
+        cases = self.tmp / "Foo.Tests" / "cases"
+        configure = [
+            "cmake",
+            "--preset",
+            "macos",
+            "-B",
+            str(build),
+            "-DGSP_SANITIZE=ON",
+            f"-DGSP_ARTIFACTS_DIR={artifacts}",
+            f"-DGSP_CASES_DIR={cases}",
+        ]
+        compile_command = [
+            "cmake",
+            "--build",
+            str(build),
+            "--config",
+            "Release",
+            "--parallel",
+            gsp.build_jobs(),
+        ]
+        replay = [
+            "ctest",
+            "--test-dir",
+            str(build),
+            "-C",
+            "Release",
+            "--output-on-failure",
+        ]
+        self.assertIn(shlex.join(configure), result.stdout)
+        self.assertIn(shlex.join(compile_command), result.stdout)
+        self.assertIn(shlex.join(replay), result.stdout)
+        positions = [
+            result.stdout.index(shlex.join(command))
+            for command in (configure, compile_command, replay)
+        ]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("step 1/3: sanitizer build: configure", result.stdout)
+        self.assertIn("step 2/3: sanitizer build: build", result.stdout)
+        self.assertIn("step 3/3: sanitizer build: replay the case files", result.stdout)
+        self.assertIn("3 steps listed. No step ran.", result.stdout)
+        steps = gsp.sanitizer_steps(self.tmp, native, self.tmp / "Foo.Tests")
+        self.assertEqual([step[2] for step in steps], [native, self.tmp, self.tmp])
+
+    def test_sanitize_is_not_available_on_windows(self) -> None:
+        args = gsp.build_parser().parse_args(
+            ["sanitize", "--dry-run", "--root", str(self.tmp)]
+        )
+        stderr = StringIO()
+        with patch.object(gsp.sys, "platform", "win32"), redirect_stderr(stderr):
+            code = args.run(args)
+        self.assertEqual(code, 2)
+        self.assertIn("Sanitizer steps are not available on Windows.", stderr.getvalue())
 
 
 class InterruptedCallTests(TempDirTest):

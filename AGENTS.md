@@ -50,7 +50,9 @@ Only this repository changes `core/`. A plugin repository gets the change with
 
 - The acceptance command does not start Rhino. It compiles the Rhino adapter
   in `core/cs/Rhino/` and the components in `plugin/`, and it does not run
-  them. The Rhino test runs them: `python3 core/tools/gsp_rhino.py`, with
+  them. On macOS, it also builds the native library with AddressSanitizer and
+  UndefinedBehaviorSanitizer and replays the case files with changed inputs.
+  The Rhino test runs the components: `python3 core/tools/gsp_rhino.py`, with
   Rhino 8 open. `core/AGENTS.md` has the procedure. Run it on Windows and on
   macOS before a release.
 - Each platform runs its own build. CI runs the command on Windows x64 and on

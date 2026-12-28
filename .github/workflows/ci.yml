@@ -48,12 +48,12 @@ jobs:
 
       # This is the command that a developer runs before a commit. It verifies
       # core/ against gsp.lock, builds the native library, checks its exports,
-      # runs all tests, builds the plugin and checks the plugin package.
-      # The tests replay the case files in tests/cases/ on this platform.
+      # runs the tests, builds the plugin and checks the package. On macOS, it
+      # also builds the native library with sanitizers and replays changed inputs.
       - name: Run all checks
         run: python core/tools/gsp.py check
 
-      # If native code stops the test process, this file names the last call.
+      # If a managed generic test stops, this file names the last native call.
       - name: Show the last native call
         if: failure()
         shell: bash

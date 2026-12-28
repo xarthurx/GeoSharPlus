@@ -72,7 +72,7 @@ repository and then run `gsp.py update`.
     preconditions. Many libraries check them with `assert()`, which is off in
     Release builds. Put each precondition that the declaration can express in
     the declaration. Check the other preconditions in the function before the
-    call.
+    call. See Sanitizer steps for the assertion checks in this build.
 12. If an output has one row for each input vertex, face, edge or query point,
     declare `.rows_of()`. If its layout prevents this declaration, change the
     layout. For triangle corner normals, use `corner0`, `corner1` and
@@ -396,14 +396,74 @@ Limits of these tests:
 
 - A case file records what the function did. It does not prove that the
   result is correct. Record a case only after the test in step 5 passes.
-- `BadInputDoesNotCrash` finds a crash. It does not find a wrong result or a
-  small read outside an array. Declare `index_of` for each array of indices:
-  the core then rejects a bad index before your code reads it.
+- In the optimized build, `BadInputDoesNotCrash` finds a crash. It does not
+  find a wrong result or a small read outside an array. Declare `index_of` for
+  each array of indices. The core then rejects a bad index before your code
+  reads it.
+- The macOS sanitizer step finds small reads and writes outside arrays and
+  undefined behavior that AddressSanitizer or UndefinedBehaviorSanitizer can
+  report. It does not compare output values.
 - These tests do not run the components. The Rhino test does that.
 
 If you change a function and its output changes on purpose, delete the old
 case files of that function and record them again. Say why in the commit
 message.
+
+## Sanitizer steps
+
+On macOS, `gsp.py check` builds the native library a second time with
+AddressSanitizer and UndefinedBehaviorSanitizer. The sanitizer build uses the
+same case files as the optimized build. It sends each recorded input and the
+changed inputs below through the C ABI.
+
+The sanitizer build also turns on C++ assertions with `-UNDEBUG`. This enables
+assertions in plugin code and in header-only libraries.
+
+A replay run uses one worker for all calls until a call stops it or times out.
+Successful calls share cache values while their worker runs. If a call reports
+a sanitizer defect, fails an assertion, stops with a signal, or times out,
+replay reports the call and starts a replacement worker with empty caches for
+the next call. Thus a report can depend on the calls before the reported call.
+The replay program sends the case files in sorted sequence, and for each case
+file the recorded input first.
+
+A failed assertion in a library means the function did not check a precondition
+before the call. Check that precondition in the function before it calls the
+library.
+
+AddressSanitizer can find a read or write outside an array. UndefinedBehaviorSanitizer
+can find operations such as signed integer overflow. The replay program does
+not compare output values. It checks the recorded status and parses each
+successful changed output as a bundle.
+
+When a sanitizer reports a defect or an assertion fails, the replay output
+names the function, the case file, and the input change. Read the report to
+find the source line. Fix a defect in the plugin code.
+
+Run only these steps on macOS with `python3 core/tools/gsp.py sanitize`.
+Each native call has a 120 second limit. The replay program accepts
+`--timeout-seconds N` when you run it directly.
+
+The replay program sends these changed inputs. Each change replaces one input
+entry. The other entries stay as recorded.
+
+- Send no input bundle once for each case.
+- For each entry, remove it and send an array with 0 rows.
+- For each entry with two rows or more, send only the first half of its rows.
+- For each entry, replace `f64` with `i32`, or replace any other type with
+  `f64`. Keep the shape and set every value to 0.
+- For each `i32` entry with more than one value, set all values to -1, -2, or
+  2147483647. Also set the first or last value to -1 or 2147483647. Send one
+  more input with each value increased by 1 with wrap.
+- For each `i32` entry with one value, set it to -1, 0, and one value larger.
+- For each `f64` or `f32` entry with one value or more, set all values to
+  NaN, +Infinity, or 0. Also set the first value to NaN.
+
+Put `sanitizer-ignorelist.txt` beside the plugin's `CMakeLists.txt` only for a
+report in code from another party that the plugin cannot change. Fix plugin
+defects in the plugin code. Put each ignore entry in a section for one check,
+such as `[signed-integer-overflow]`. Do not disable AddressSanitizer for a
+whole library. Add a comment above each entry that gives its reason.
 
 ## The Rhino test
 
@@ -482,7 +542,8 @@ Limits of the Rhino test:
 ## Definition of done
 
 `python3 core/tools/gsp.py check` exits with code 0. The command runs these
-steps and stops at the first step that fails:
+steps and stops at the first step that fails. Windows runs steps 1 through 6.
+macOS also runs steps 7 through 9.
 
 1. `gsp.py verify`: `core/` is not modified.
 2. Native build and `ctest`: the library exports only the three `gsp_`
@@ -495,6 +556,10 @@ steps and stops at the first step that fails:
 6. `gsp.py check-package artifacts/plugin`: the package contains no assembly
    that Rhino supplies and no native library with a wrong name, a wrong
    architecture or more exports.
+7. Sanitizer build: configure the native library in `artifacts/sanitize/build`.
+8. Sanitizer build: build the native library with AddressSanitizer and
+   UndefinedBehaviorSanitizer.
+9. Sanitizer build: replay the case files and changed inputs.
 
 The command does not start Rhino. Before a release, run the Rhino test on
 Windows and on macOS: `python3 core/tools/gsp_rhino.py`.

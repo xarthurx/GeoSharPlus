@@ -84,10 +84,11 @@ python3 core/tools/gsp.py check
 | `EachFunctionHasACase` | Each native function has one recorded call or more. |
 | `ThreadsGiveTheSameOutput` | Concurrent calls give the same output as one call. |
 | `BadInputDoesNotCrash` | A changed input gives a result or an error. It does not stop the process. |
+| Sanitizer replay on macOS | AddressSanitizer and UndefinedBehaviorSanitizer check the native library with recorded and changed inputs. |
 | `SmallInputChangesGiveSmallOutputChanges` | A change of 1 ulp in the floating-point inputs gives only a small change in the output. A result that depends on rounding fails. |
 | `gsp.py check-package` | The package has no assembly that Rhino supplies and no version 1 file. Its native library has the correct name and architecture. |
 
-A recorded call is a case file: a small binary file in `tests/cases/` with the input and the output of one call. CI replays the same case files on Windows x64 and on macOS arm64.
+A recorded call is a case file: a small binary file in `tests/cases/` with the input and the output of one call. CI replays the same case files on Windows x64 and on macOS arm64. The macOS job also runs the native library with sanitizers and changed inputs.
 
 The checks have limits:
 
@@ -135,7 +136,7 @@ The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for
 | `core/AGENTS.md` | Rules and procedures for agents. |
 | `core/cpp/` | The C++ side of the core: `gsp/gsp.h`, `gsp/eigen.h`, `gsp/cache.h`, the sources and the CMake helper. |
 | `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
-| `core/tools/gsp.py` | The tool: `check`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
+| `core/tools/gsp.py` | The tool: `check`, `sanitize`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
 | `core/tools/gsp_csharp.py` | Writes `plugin/NativeApi.g.cs`. `gsp.py interface` calls it. |
 | `core/tools/gsp_rhino.py` | Runs the Rhino test in the Rhino 8 that is open. `rhino_harness.py` is its part that runs in Rhino. |
 | `core-tests/` | Tests of the core. |
