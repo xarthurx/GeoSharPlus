@@ -1,10 +1,10 @@
 {
   "core_version": "2.4.0",
   "files": {
-    "AGENTS.md": "64ffb7e738287e8caa5ab21d9f114396936faa845232a26aa410df8ff573d937",
+    "AGENTS.md": "077bf71ee10fe81979223d25af5d57441bb34f80d9c61c84b231e9bde09f5380",
     "LICENSE": "d9700c0a2e5e91fb7455112a216b8b46fea8d2cb4df1d7763e3f27d11eb02415",
     "SPEC.md": "ccd7008eeeae8c6ce2681f9e34c72ba615d9e870ac11483bc52314f8291457b1",
-    "UPGRADING.md": "387116f9fb7aa940b1c788f606c8a26b42c59487f4c7cfd92db845eb1310c833",
+    "UPGRADING.md": "0d0f7d97794c6d6a916ed847e06faebd9b6c0ce8c463d39957fbd0f5a14fc6bc",
     "VERSION": "2ad7b0c3f0ede58c3165b7a8a5479e890a758d39bfe8683eaef50ce6afad7232",
     "cpp/cmake/CheckExports.cmake": "9e47d80ec4df498b3f7c6de50c117f23697830ddf13c9b0f6f1315acae72b63b",
     "cpp/cmake/GspNative.cmake": "715665a48fca351c315af2e41bbe36ac2fb5296d8e32490a35ae566c6528895d",
@@ -42,7 +42,10 @@
     "cs/Testing/NativeAccess.cs": "677381e95838a69be30994c01c86bb868dd7955e1c371759fa772b34646b7809",
     "tools/gsp.py": "8de79a3f2ba7d3acd9de20bd4d5a86b878239d764557aaa701baed322383fcf8",
     "tools/gsp_csharp.py": "3cbab649f21db866d1b9da84b01186238ec9290027e0a0f9c7d55597acaac6a7",
-    "tools/gsp_rhino.py": "e7c3c941073be4746c2a9cdf95aefe46cdb7db40b6c581e1ecb93e0674ba703f",
-    "tools/rhino_harness.py": "57ff155e8ba9cc8670afbadb83cf0d81cb9a7188af13bf236311ffcaa3982d9f"
+    "tools/gsp_install_test.py": "7c3808ca464f303d49631c9ac75be194e25b491e79af9deb4af1fa7af3a4b01c",
+    "tools/gsp_rhino.py": "a10432b7a5686938f058548978246ccf530fde796032503cfc1a14b0fb7919fe",
+    "tools/rhino_harness.py": "b02c81b1dc2f35618df5d691044463c9bce32139f27eca2a2e6a2643493f5443",
+    "tools/rhino_install_test.py": "f99fc56cc52117256048854c40340298b5d8da6061d79edc8e69504372ad836e",
+    "tools/rhino_runner.py": "9078b0b33d1051af0177342f1ddc4534fa015b9aa9052733b6aca319a88d7e30"
   }
 }

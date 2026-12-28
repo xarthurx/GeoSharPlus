@@ -539,6 +539,140 @@ Limits of the Rhino test:
 - The test runs in the Rhino of one machine. Run it on Windows and on macOS.
 - CI does not run the test, because the CI machines have no Rhino.
 
+Use `--start-rhino` to start a Rhino for this run:
+
+```
+python3 core/tools/gsp_rhino.py --start-rhino
+```
+
+If any Rhino process is open, the tool exits with code 3. It starts no Rhino
+and does not use the open process. It starts Rhino 8 with the script server,
+waits up to 150 seconds for `rhinocode list`, and closes only the process that
+it started. If the script stopped Rhino, the tool sends no close request.
+After a close request, the tool waits 30 seconds. If Rhino stays open, the
+tool reports the process number and exits with code 1. It does not stop Rhino
+by force.
+
+On macOS, the tool uses the application folder that contains
+`Contents/Resources/bin/rhinocode`. It starts the application with
+`open -a <application> --args -nosplash -runscript=_StartScriptServer`.
+A Rhino process has `<application>/Contents/MacOS/Rhinoceros` in its command.
+The tool sends an Eto quit script with `rhinocode -r <identifier> script
+<file>`. Before the start and after the close, it removes
+`CoreFxPipe_rhinocode_remotepipe_<process number>` from `TMPDIR` only if that
+process does not exist.
+
+On Windows, the tool starts `Rhino.exe /nosplash
+/runscript="_StartScriptServer"`. A Rhino process has image name `Rhino.exe`.
+The tool runs `rhinocode -r <identifier> command "_-Exit"` to close it.
+
+## The install test
+
+Run the install test before a release with the package from the CI run. Run it
+after a release with the package from the package server. Install the package
+with Yak before you run the test. The Yak program is
+`/Applications/Rhino 8.app/Contents/Resources/bin/yak` on macOS and
+`C:\Program Files\Rhino 8\System\Yak.exe` on Windows.
+
+For a package on the server, run:
+
+```
+yak install <name> <version>
+```
+
+For a package that is not on the server, give Yak the folder with the `.yak`
+file:
+
+```
+yak install --source=<folder with the .yak file> <name> <version>
+```
+
+Starting Rhino updates installed packages to the newest version on the
+server. Use the source option for a package from CI when that version is not
+on the server. The install test does not use the Package Manager window.
+
+Run the test with these commands:
+
+```
+python3 core/tools/gsp_install_test.py run [--version X.Y.Z] [--record NAME]
+python3 core/tools/gsp_install_test.py save --recipe NAME --file NAME.gh
+python3 core/tools/gsp_install_test.py compare OLD.json NEW.json [--verbose]
+```
+
+Use `--root DIR` when the plugin repository is not the repository that has
+this copy of `core/`. The `run` and `save` commands also accept
+`--rhinocode`, `--instance`, `--timeout`, and `--start-rhino`.
+
+The `run` command makes these checks:
+
+1. Grasshopper loads with its own plugin loader, and no loading exception
+   names the plugin.
+2. Grasshopper loaded the plugin. With `--version`, the plugin has that
+   version, and it comes from the Yak package folder of that version. If the
+   plugin uses the core, the native library is in the folder of the plugin.
+3. For each file: Grasshopper reads the file, no object is missing, and the
+   archive gives no error.
+4. For each file: each component of the plugin has the saved number of inputs
+   and of outputs, and each input has the saved number of wires.
+5. For each file: after the solution, no component of the plugin has a
+   runtime error. Set `allow_errors` for a file that must give an error.
+6. For each file with `editor`: the document server and the canvas of the
+   Grasshopper editor take a document of the file, each object has its
+   attributes, and the test removes the document again.
+
+Check 6 does not use the open command of the editor, for two reasons. The
+command adds the file to the list of recent files of the user. If an autosave
+copy of the file exists, the command asks a question in a dialog, and a dialog
+stops the script until a person answers.
+
+If a run gives no report, the message of the tool names the test that was in
+progress. Look at the Rhino window: a dialog that waits for an answer stops
+the script.
+
+The tool reads `tests/compat/install-test.json` from the plugin repository.
+It needs no run configuration file. The file has a `plugin` object with the
+Yak package name and the Grasshopper library ID. Its optional `files` list
+names `.gh` files. Each path is relative to `tests/compat/`. Without this
+list, the tool tests all `.gh` files there in sorted order. Each file can set
+`editor` to `false` or `allow_errors` to `true`. Their defaults are `true`
+and `false`. The tool exits with code 2 for invalid JSON, an unknown key, a
+wrong value type, or a missing file.
+
+For example:
+
+```json
+{
+  "plugin": {"name": "igMesh", "id": "9adf88b1-427d-4ce4-b72b-288d09821271"},
+  "files": [
+    {"file": "igmesh-0.6.5-all.gh"},
+    {"file": "../../scripts/IGM_examples.gh", "editor": false},
+    {"file": "old-error-sample.gh", "allow_errors": true}
+  ]
+}
+```
+
+Run the built-in recipe to save one instance of each component:
+
+```
+python3 core/tools/gsp_install_test.py save --recipe all-components --file all-components.gh
+```
+
+For another recipe, add a function with that name to
+`tests/compat/recipes.py`. The function gets a builder with `source`,
+`component`, and `output(component, index)` methods. The tool writes the
+sample to `tests/compat/<NAME>.gh` and does not replace a file that exists.
+
+Each run writes a record to `artifacts/install-test/`. Its default name has
+the plugin name, installed version, and platform. Compare records from two
+versions with the `compare` command. A missing component, changed input or
+output type, access or optional state, or missing document object gives exit
+code 1. Value, message, and text changes print as differences. Explain those
+changes in the plugin release notes. A file that is not a record gives exit
+code 2.
+
+The install test needs Rhino 8. CI does not run it. It uses the Grasshopper
+plugin loader and does not use the Package Manager window.
+
 ## Definition of done
 
 `python3 core/tools/gsp.py check` exits with code 0. The command runs these

@@ -31,6 +31,28 @@ Successful calls share cache values while their worker runs. If a call stops
 the worker or times out, replay reports the call and starts a replacement
 worker with empty caches for the next call.
 
+### Install test
+
+`core/tools/gsp_install_test.py` is new. It runs the install test of a plugin:
+Grasshopper loads the installed package, and it opens and solves the `.gh`
+files that earlier versions of the plugin saved. The test needs Rhino 8.
+
+1. Add `tests/compat/install-test.json` with the Yak package name and the
+   Grasshopper library ID of the plugin. `core/AGENTS.md` gives the format.
+2. Put `.gh` files that earlier versions of the plugin saved in
+   `tests/compat/`.
+3. Before the next release, install the package of the CI run. Then run
+   `python3 core/tools/gsp_install_test.py run --version X.Y.Z`.
+4. After the release, install the package from the package server. Then run
+   the command again.
+
+### Start Rhino for one run
+
+`gsp_rhino.py` and `gsp_install_test.py` have the new option `--start-rhino`.
+With this option, the tool starts a Rhino for the run and closes it at the
+end. If a Rhino is open, the tool starts no Rhino and stops with exit code 3.
+Without the option, the tools use the Rhino that is open, as before.
+
 ## 2.3.1
 
 `AddMesh(mesh, prefix, MeshFaces.Triangles)` now gives triangle rows when Rhino

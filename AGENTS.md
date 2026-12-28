@@ -55,5 +55,9 @@ Only this repository changes `core/`. A plugin repository gets the change with
   The Rhino test runs the components: `python3 core/tools/gsp_rhino.py`, with
   Rhino 8 open. `core/AGENTS.md` has the procedure. Run it on Windows and on
   macOS before a release.
+- The install test of a plugin also needs Rhino 8:
+  `python3 core/tools/gsp_install_test.py run`. It tests an installed package
+  with `.gh` files of earlier plugin versions. `core/AGENTS.md` has the
+  procedure.
 - Each platform runs its own build. CI runs the command on Windows x64 and on
   macOS arm64.

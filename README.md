@@ -108,6 +108,18 @@ Rhino runs `tests/rhino_smoke.py`. The script loads the build from `artifacts/pl
 
 Save your work in Rhino first: native code with a defect can stop Rhino. CI does not run this test, because the CI machines have no Rhino. Run it on Windows and on macOS before a release.
 
+With `--start-rhino`, the tool starts a Rhino for the run and closes it at the end. It does this only if no Rhino is open.
+
+## The install test
+
+A third command tests a package that is installed in Rhino 8, before and after a release:
+
+```
+python3 core/tools/gsp_install_test.py run --version X.Y.Z
+```
+
+Grasshopper loads the plugin with its own plugin loader. Then it opens and solves the `.gh` files in `tests/compat/`, which earlier versions of the plugin saved. The test fails if an object of a file is missing, if a component lost a parameter or a wire, or if a component of the plugin has a runtime error. The `compare` command compares the records of two versions. `core/AGENTS.md` has the procedure.
+
 ## Start a plugin
 
 1. Select **Use this template** on GitHub to make your repository.
@@ -138,7 +150,9 @@ The command replaces `core/`, writes `gsp.lock` and prints the upgrade notes for
 | `core/cs/` | The C# side of the core: `Bundle`, `Native`, the Rhino adapter, `GspComponent` and the generic tests. |
 | `core/tools/gsp.py` | The tool: `check`, `sanitize`, `verify`, `update`, `lock`, `interface`, `check-package`, `inspect`. |
 | `core/tools/gsp_csharp.py` | Writes `plugin/NativeApi.g.cs`. `gsp.py interface` calls it. |
-| `core/tools/gsp_rhino.py` | Runs the Rhino test in the Rhino 8 that is open. `rhino_harness.py` is its part that runs in Rhino. |
+| `core/tools/gsp_rhino.py` | Runs the Rhino test in the Rhino 8 that is open, or in a Rhino that it starts and closes (`--start-rhino`). `rhino_harness.py` is its part that runs in Rhino. |
+| `core/tools/gsp_install_test.py` | Runs the install test of a plugin, saves sample files and compares the records of two versions. `rhino_install_test.py` is its part that runs in Rhino. |
+| `core/tools/rhino_runner.py` | Sends a script to Rhino and collects its report. The two Rhino tools use it. |
 | `core-tests/` | Tests of the core. |
 | `native/`, `plugin/`, `tests/` | The example plugin: seven C++ functions, their components, their tests and the Rhino test. |
 | `INTERFACE.md` | The signatures of the functions of the example plugin. |
